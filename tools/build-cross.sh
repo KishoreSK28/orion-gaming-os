@@ -19,6 +19,10 @@ TARGET=x86_64-elf
 BINUTILS_VERSION=2.44
 GCC_VERSION=14.2.0
 
+# Persistent source directory (survives timeouts, supports resume)
+SRC_DIR="${SRC_DIR:-$HOME/orion-cross-src}"
+mkdir -p "$SRC_DIR"
+
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
@@ -51,11 +55,15 @@ done
 # ------------------------------------------------------------------
 download() {
     local name="$1" url="$2" file="$3"
+    local src_path="$SRC_DIR/$file"
     if [ -f "$WORK_DIR/$file" ]; then
-        echo "[skip] $name archive already present"
+        echo "[skip] $name archive already present in work dir"
+    elif [ -f "$src_path" ]; then
+        echo "[copy] $name from $SRC_DIR"
+        cp "$src_path" "$WORK_DIR/$file"
     else
         echo "[get] $name"
-        wget -q "$url" -O "$WORK_DIR/$file"
+        wget -c "$url" -O "$WORK_DIR/$file"
     fi
 }
 
