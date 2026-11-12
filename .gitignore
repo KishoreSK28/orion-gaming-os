@@ -1,0 +1,29 @@
+# Build outputs
+*.o
+*.bin
+*.elf
+*.iso
+*.img
+
+# Directories
+iso/
+build/
+
+# Cross-compiler toolchain (not versioned)
+~/orion-tools/
+
+# Limine binaries (downloaded/pinned, not versioned)
+boot/limine/*.bin
+boot/limine/*.cfg
+!boot/limine/.gitkeep
+
+# Editor / OS
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Misc
+tags
+*.log
