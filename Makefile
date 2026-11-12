@@ -56,29 +56,27 @@ $(KERNEL_ELF): $(OBJS) config/linker.ld
 
 # Build bootable ISO with Limine
 iso: $(KERNEL_ELF)
-	@if [ ! -d boot/limine ]; then \
-		echo "ERROR: boot/limine directory missing. Download Limine bootloader first."; \
+	@if [ ! -f boot/limine/BOOTX64.EFI ] || [ ! -f boot/limine/limine-uefi-cd.bin ]; then \
+		echo "ERROR: Limine binaries missing in boot/limine/"; \
+		echo "  Need BOOTX64.EFI and limine-uefi-cd.bin"; \
 		exit 1; \
 	fi
 	@mkdir -p iso/EFI/BOOT iso/boot/limine
-	# Copy Limine EFI binary
-	cp boot/limine/BootLoader.efi iso/EFI/BOOT/BOOTX64.EFI 2>/dev/null || \
-	cp boot/limine/limine-uefi-cd.bin iso/boot/limine/ 2>/dev/null || \
-	(echo "WARNING: Limine EFI binary not found in boot/limine"; echo "  Place Limine binaries there before building ISO")
-	# Copy config
-	cp config/limine.cfg iso/EFI/BOOT/limine.cfg 2>/dev/null || true
+	# Copy Limine UEFI bootloader to EFI System Partition
+	cp boot/limine/BOOTX64.EFI iso/EFI/BOOT/BOOTX64.EFI
+	# Copy Limine config to ESP
+	cp config/limine.cfg iso/EFI/BOOT/limine.cfg
+	# Copy Limine El Torito boot image
+	cp boot/limine/limine-uefi-cd.bin iso/boot/limine/limine-uefi-cd.bin
 	# Copy kernel
 	cp $(KERNEL_ELF) iso/boot/kernel.elf
 	# Create El Torito UEFI-bootable ISO
 	xorriso -as mkisofs \
-		-e boot/limine/limine-uefi-cd.bin \
+		-e iso/boot/limine/limine-uefi-cd.bin \
 		-no-emul-boot -boot-load-size 4 -boot-info-table \
 		--efi-boot iso/EFI/BOOT/BOOTX64.EFI \
 		-efi-boot-part --efi-boot-image --protective-msdos-label \
-		-o $(ISO) iso/ \
-		2>/dev/null || \
-	(echo "WARNING: xorriso ISO creation needs Limine boot images"; \
-	 echo "  Kernel ELF available at: $(KERNEL_ELF)")
+		-o $(ISO) iso/
 	@echo "ISO: $(ISO)"
 
 clean:

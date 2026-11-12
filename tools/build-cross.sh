@@ -17,7 +17,7 @@ set -euo pipefail
 PREFIX="${PREFIX:-$HOME/orion-tools/x86_64-elf}"
 TARGET=x86_64-elf
 BINUTILS_VERSION=2.44
-GCC_VERSION=14.2.0
+GCC_VERSION=13.3.0
 
 # Persistent source directory (survives timeouts, supports resume)
 SRC_DIR="${SRC_DIR:-$HOME/orion-cross-src}"

@@ -1,55 +1,68 @@
-; ORION kernel entry point — x86_64, Limine boot protocol
+; ORION kernel entry point — x86_64, Limine boot protocol v12.x
 ;
-; Limine loads kernel.elf, scans the .limine_req section for the
-; limine_entry_point structure, processes the requests array, fills in
-; response pointers, then jumps to _start with:
-;   RDI = pointer to limine_entry_point
+; Limine loads kernel.elf, scans the .limine_req section delimited by
+; __limine_requests_start and __limine_requests_end symbols for request
+; structures. It processes each request and fills in the response pointer.
+;
+; Then Limine jumps to the kernel entry point with:
 ;   CPU in 64-bit long mode, identity-mapped (Limine-provided)
+;   A valid stack
+;   No arguments in registers (entry point takes void per Limine v12.x)
+;
+; The kernel finds its requests by referencing the marker symbols defined
+;   in the linker script and declared in limine.h.
 ;
 ; This file is architecture-specific and lives under kernel/arch/x86_64/.
 
 [bits 64]
 section .limine_req align=16
 
-; --- Limine protocol constants ---
-LIMINE_ENTRY_POINT_MAGIC    equ 0xc7b1dd30df4c4b88
-LIMINE_ENTRY_POINT_REVISION equ 0
+; --- Limine protocol constants (match include/orion/limine.h) ---
 
-LIMINE_FRAMEBUFFER_REQUEST  equ 1
-LIMINE_FRAMEBUFFER_REVISION equ 0
-LIMINE_MEMMAP_REQUEST       equ 3
-LIMINE_MEMMAP_REVISION      equ 0
-LIMINE_RSDP_REQUEST         equ 6
-LIMINE_RSDP_REVISION        equ 0
+LIMINE_COMMON_MAGIC_0 equ 0xc7b1dd30df4c8b88
+LIMINE_COMMON_MAGIC_1 equ 0x0a82e883a194f07b
 
-; --- limine_entry_point structure ---
-; Placed in .limine_req so Limine can find it.
-limine_entry_point:
-    dq LIMINE_ENTRY_POINT_MAGIC     ; magic
-    dq LIMINE_ENTRY_POINT_REVISION  ; revision
-    dq limine_requests              ; pointer to requests array
-    dq limine_response              ; response pointer (filled by Limine)
+LIMINE_REQUEST_REVISION equ 0
 
-; --- requests array (terminated by a zeroed entry) ---
-limine_requests:
-    ; Framebuffer request
-    dq LIMINE_FRAMEBUFFER_REQUEST, LIMINE_FRAMEBUFFER_REVISION, fb_response
-    ; Memory map request
-    dq LIMINE_MEMMAP_REQUEST,       LIMINE_MEMMAP_REVISION,      mmap_response
-    ; RSDP (ACPI) request
-    dq LIMINE_RSDP_REQUEST,         LIMINE_RSDP_REVISION,        rsdp_response
-    ; Terminator
-    dq 0, 0, 0
+; --- Requests start marker ---
+__limine_requests_start:
+    dq 0xf6b8f4b39de7d1ae, 0xfab91a6940fcb9cf
+    dq 0x785c6ed015d3e316, 0x181e920a7852b9d9
+
+; --- Requests (each: id[4], revision, response) ---
+; Framebuffer request
+    dq LIMINE_COMMON_MAGIC_0, LIMINE_COMMON_MAGIC_1
+    dq 0x9d5827dcd881dd75, 0xa3148604f6fab11b
+    dq LIMINE_REQUEST_REVISION
+    dq fb_response
+
+; Memory map request
+    dq LIMINE_COMMON_MAGIC_0, LIMINE_COMMON_MAGIC_1
+    dq 0x67cf3d9d378a806f, 0xe304acdfc50c3c62
+    dq LIMINE_REQUEST_REVISION
+    dq mmap_response
+
+; RSDP (ACPI) request
+    dq LIMINE_COMMON_MAGIC_0, LIMINE_COMMON_MAGIC_1
+    dq 0xc5e77b6b397e7b43, 0x27637845accdcf3c
+    dq LIMINE_REQUEST_REVISION
+    dq rsdp_response
+
+; Firmware type request
+    dq LIMINE_COMMON_MAGIC_0, LIMINE_COMMON_MAGIC_1
+    dq 0x8c2f75d90bef28a8, 0x7045a4688eac00c3
+    dq LIMINE_REQUEST_REVISION
+    dq fw_response
+
+; --- Requests end marker ---
+__limine_requests_end:
+    dq 0xadc0e0531bb10d03, 0x9572709f31764c62
 
 ; --- Response pointers (filled by Limine) ---
-limine_response:
-    dq 0
-fb_response:
-    dq 0
-mmap_response:
-    dq 0
-rsdp_response:
-    dq 0
+fb_response:    dq 0
+mmap_response:  dq 0
+rsdp_response:  dq 0
+fw_response:    dq 0
 
 section .text
 
@@ -57,19 +70,19 @@ global _start
 extern kmain
 
 ; _start — kernel entry point called by Limine
-; RDI = pointer to limine_entry_point
+; CPU is in 64-bit long mode, identity-mapped, with a valid stack.
 _start:
-    ; Set up a temporary stack. Limine provides a stack, but we set our own
-    ; to be safe. The stack is defined in the linker script (__stack_top).
+    ; Set up our own stack (__stack_top from linker script)
     mov rsp, __stack_top
 
     ; Clear direction flag (string ops increment)
     cld
 
-    ; Call kmain(limine_info) — RDI already holds the pointer
+    ; Call kmain() — takes no arguments per Limine v12.x entry point
     call kmain
 
-.halt:
+; Halt loop — infinite
+.stop:
     cli
     hlt
-    jmp .halt
+    jmp .stop

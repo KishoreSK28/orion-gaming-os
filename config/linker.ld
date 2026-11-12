@@ -28,10 +28,12 @@ SECTIONS
     /* Kernel starts at high-half + 2MiB alignment */
     . = HIGH_HALF + 0x200000;
 
-    /* Multiboot/Limine header must be within the first 32KiB of the image */
+    /* Limine request section — markers + request entries */
     .limine_req START_ALIGN(0x1000) :
     {
+        __limine_requests_start = .;
         *(.limine_req)
+        __limine_requests_end = .;
     }
 
     .text START_ALIGN(0x1000) :

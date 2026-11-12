@@ -1,6 +1,10 @@
 /* ORION kernel main — Phase 1 minimal bootable kernel
  *
- * kmain is called from boot.asm with RDI = pointer to limine_entry_point.
+ * kmain is called from boot.asm (Limine v12.x entry point, takes no
+ * arguments). The kernel finds Limine's request/response structures via
+ * extern symbols defined in boot.asm:
+ *   fb_response, mmap_response, rsdp_response, fw_response
+ *
  * It initializes serial output, prints the boot banner, initializes the
  * framebuffer if available, then halts.
  */
@@ -10,15 +14,13 @@
 #include "orion/drivers/serial.h"
 #include "orion/drivers/fb.h"
 
-/* Defined in kernel/arch/x86_64/boot.asm — response pointer filled by Limine */
+/* Response pointers filled by Limine (defined in boot.asm) */
 extern void *fb_response;
+extern void *mmap_response;
+extern void *rsdp_response;
+extern void *fw_response;
 
-void kmain(struct limine_entry_point *limine_info) {
-    /* Verify Limine magic (sanity check that we were booted by Limine) */
-    if (limine_info->magic != 0xc7b1dd30df4c4b88ULL) {
-        /* If we can't trust the boot info, still try serial */
-    }
-
+void kmain(void) {
     /* Initialize primary debug output: serial */
     serial_init();
     serial_puts("ORION kernel loaded\n");
@@ -29,10 +31,7 @@ void kmain(struct limine_entry_point *limine_info) {
     fb_init(fb_resp);
 
     if (fb.available) {
-        serial_puts("Framebuffer available: ");
-        serial_puts("w=");
-        /* simple hex print would go here; keep minimal in Phase 1 */
-        serial_puts("h=\n");
+        serial_puts("Framebuffer available\n");
         fb_clear(0x00101010);  /* Dark gray background */
     } else {
         serial_puts("No framebuffer reported by Limine\n");
