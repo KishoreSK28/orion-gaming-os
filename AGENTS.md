@@ -29,13 +29,17 @@ hardware compatibility, and user freedom.
 
 Every feature is classified as: **Planned** | **In development** | **Implemented** | **Tested** | **Independently audited**
 
-## Current Phase: Phase 1 — Minimal Bootable Kernel
+## Current Phase: Phase 1 — Minimal Bootable Kernel ✅ COMPLETE
 
 Goal: Boot via Limine + UEFI under QEMU, print "ORION kernel loaded" to
 serial, initialize framebuffer if available, halt cleanly.
 
-All Phase 1 security features (paging, process isolation, syscalls, sandbox)
-are **Planned**, not implemented.
+**VERIFIED:** Kernel boots via Limine + UEFI under QEMU, prints
+"ORION kernel loaded" to serial console. No framebuffer reported by Limine
+(expected for headless QEMU). Kernel halts cleanly.
+
+Tag: `phase1-boot`
+
 
 ## Key Constraints
 
