@@ -29,33 +29,33 @@ SECTIONS
     . = HIGH_HALF + 0x200000;
 
     /* Limine request section — markers + request entries */
-    .limine_req START_ALIGN(0x1000) :
+    .limine_req ALIGN(0x1000) :
     {
         __limine_requests_start = .;
         *(.limine_req)
         __limine_requests_end = .;
     }
 
-    .text START_ALIGN(0x1000) :
+    .text ALIGN(0x1000) :
     {
         *(.text)
         *(.text.*)
         *(.asm.text)
     }
 
-    .rodata START_ALIGN(0x1000) :
+    .rodata ALIGN(0x1000) :
     {
         *(.rodata)
         *(.rodata.*)
     }
 
-    .data START_ALIGN(0x1000) :
+    .data ALIGN(0x1000) :
     {
         *(.data)
         *(.data.*)
     }
 
-    .bss START_ALIGN(0x1000) :
+    .bss ALIGN(0x1000) :
     {
         *(.bss)
         *(.bss.*)
@@ -63,7 +63,7 @@ SECTIONS
     }
 
     /* Stack: 8 KiB, aligned to 16 bytes */
-    .stack START_ALIGN(0x1000) :
+    .stack ALIGN(0x1000) :
     {
         . = ALIGN(16);
         __stack_bottom = .;

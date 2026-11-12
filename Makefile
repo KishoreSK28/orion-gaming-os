@@ -13,6 +13,7 @@ CFLAGS = -std=gnu11 \
          -ffreestanding \
          -fno-stack-protector \
          -mno-red-zone \
+         -mcmodel=kernel \
          -Wall -Wextra -O2 \
          -nostdinc -nostdlib \
          -I include
@@ -22,7 +23,7 @@ ASFLAGS = -f elf64 -g
 LDFLAGS = -T config/linker.ld -nostdlib -static -z max-page-size=0x1000
 
 # Outputs
-KERNEL_ELF = iso/boot/kernel.elf
+KERNEL_ELF = build/kernel.elf
 KERNEL_BIN = kernel.bin
 ISO = iso/orion.iso
 
@@ -65,16 +66,16 @@ iso: $(KERNEL_ELF)
 	# Copy Limine UEFI bootloader to EFI System Partition
 	cp boot/limine/BOOTX64.EFI iso/EFI/BOOT/BOOTX64.EFI
 	# Copy Limine config to ESP
-	cp config/limine.cfg iso/EFI/BOOT/limine.cfg
+	cp config/limine.conf iso/EFI/BOOT/limine.conf
 	# Copy Limine El Torito boot image
 	cp boot/limine/limine-uefi-cd.bin iso/boot/limine/limine-uefi-cd.bin
 	# Copy kernel
 	cp $(KERNEL_ELF) iso/boot/kernel.elf
 	# Create El Torito UEFI-bootable ISO
 	xorriso -as mkisofs \
-		-e iso/boot/limine/limine-uefi-cd.bin \
+		-e boot/limine/limine-uefi-cd.bin \
 		-no-emul-boot -boot-load-size 4 -boot-info-table \
-		--efi-boot iso/EFI/BOOT/BOOTX64.EFI \
+		--efi-boot EFI/BOOT/BOOTX64.EFI \
 		-efi-boot-part --efi-boot-image --protective-msdos-label \
 		-o $(ISO) iso/
 	@echo "ISO: $(ISO)"

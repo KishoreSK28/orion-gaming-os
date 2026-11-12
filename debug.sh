@@ -45,7 +45,6 @@ echo
 
 qemu-system-x86_64 \
     -machine q35 \
-    -cpu host \
     -m 2G \
     -bios "$OVMF" \
     -cdrom "$ISO" \

@@ -67,6 +67,10 @@ fw_response:    dq 0
 section .text
 
 global _start
+global fb_response
+global mmap_response
+global rsdp_response
+global fw_response
 extern kmain
 extern __stack_top
 
