@@ -68,6 +68,7 @@ section .text
 
 global _start
 extern kmain
+extern __stack_top
 
 ; _start — kernel entry point called by Limine
 ; CPU is in 64-bit long mode, identity-mapped, with a valid stack.

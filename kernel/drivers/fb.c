@@ -13,7 +13,7 @@ struct fb_info fb = {
 };
 
 void fb_init(struct limine_framebuffer_response *fb_resp) {
-    if (!fb_resp || fb_resp->count == 0 || !fb_resp->framebuffers) {
+    if (!fb_resp || fb_resp->framebuffer_count == 0 || !fb_resp->framebuffers) {
         return;
     }
 
