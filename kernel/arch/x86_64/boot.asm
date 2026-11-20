@@ -9,8 +9,12 @@
 ;   A valid stack
 ;   No arguments in registers (entry point takes void per Limine v12.x)
 ;
-; The kernel finds its requests by referencing the marker symbols defined
-;   in the linker script and declared in limine.h.
+; IMPORTANT: The response variables (fb_response, mmap_response, etc.)
+; are placed INLINE with their request entries. Limine writes the response
+; pointer directly to the response field of each request. The kernel reads
+; these variables after boot. They must NOT be separate variables located
+; elsewhere in .limine_req, because Limine overwrites the response field,
+; not the address stored in it.
 ;
 ; This file is architecture-specific and lives under kernel/arch/x86_64/.
 
@@ -30,39 +34,37 @@ __limine_requests_start:
     dq 0x785c6ed015d3e316, 0x181e920a7852b9d9
 
 ; --- Requests (each: id[4], revision, response) ---
+; The response field is defined inline as a labeled variable so that
+; Limine writes the response pointer directly to it, and the kernel
+; reads it from the same address.
+
 ; Framebuffer request
     dq LIMINE_COMMON_MAGIC_0, LIMINE_COMMON_MAGIC_1
     dq 0x9d5827dcd881dd75, 0xa3148604f6fab11b
     dq LIMINE_REQUEST_REVISION
-    dq fb_response
+fb_response:   dq 0
 
 ; Memory map request
     dq LIMINE_COMMON_MAGIC_0, LIMINE_COMMON_MAGIC_1
     dq 0x67cf3d9d378a806f, 0xe304acdfc50c3c62
     dq LIMINE_REQUEST_REVISION
-    dq mmap_response
+mmap_response: dq 0
 
 ; RSDP (ACPI) request
     dq LIMINE_COMMON_MAGIC_0, LIMINE_COMMON_MAGIC_1
     dq 0xc5e77b6b397e7b43, 0x27637845accdcf3c
     dq LIMINE_REQUEST_REVISION
-    dq rsdp_response
+rsdp_response: dq 0
 
 ; Firmware type request
     dq LIMINE_COMMON_MAGIC_0, LIMINE_COMMON_MAGIC_1
     dq 0x8c2f75d90bef28a8, 0x7045a4688eac00c3
     dq LIMINE_REQUEST_REVISION
-    dq fw_response
+fw_response:   dq 0
 
 ; --- Requests end marker ---
 __limine_requests_end:
     dq 0xadc0e0531bb10d03, 0x9572709f31764c62
-
-; --- Response pointers (filled by Limine) ---
-fb_response:    dq 0
-mmap_response:  dq 0
-rsdp_response:  dq 0
-fw_response:    dq 0
 
 section .text
 
