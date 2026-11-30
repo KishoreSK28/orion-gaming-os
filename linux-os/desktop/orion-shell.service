@@ -1,0 +1,22 @@
+[Unit]
+Description=ORION Gaming OS — Frosted-Glass Wayland Session
+After=systemd-user-sessions.service network-online.target pipewire.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=orion
+Group=orion
+PAMName=login
+TTYPath=/dev/tty1
+StandardInput=tty
+StandardOutput=journal
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=XDG_SESSION_TYPE=wayland
+Environment=WAYFIRE_CONFIG_FILE=/etc/orion/wayfire.ini
+ExecStart=/usr/bin/wayfire
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical.target

@@ -1,29 +1,100 @@
-# Build outputs
+# ============================================================
+# ORION — .gitignore
+# Protects secrets, keys, OS images, build outputs, and games
+# from ever being accidentally committed or uploaded.
+# ============================================================
+
+# --- Secrets, Private Keys, Certificates & Credentials ---
+*.key
+*.pem
+*.der
+*.crt
+*.p12
+*.pfx
+*.jks
+*.sig
+*.asc
+.env
+.env.*
+keys/
+secrets/
+linux-os/build/keys/
+library.json
+setup.json
+
+# --- OS Images, Disks, Rootfs, Kernels & Release Archives ---
+*.img
+*.img.zst
+*.img.xz
+*.iso
+*.ext4
+*.qcow2
+*.vdi
+*.vmdk
+*.cpio
+*.cpio.gz
+*.tar
+*.tar.gz
+*.tar.xz
+*.tar.zst
+bzImage
+vmlinux
+vmlinux.*
+SHA256SUMS
+SHA256SUMS.*
+
+# --- Build Outputs & Directories ---
 *.o
+*.a
 *.bin
 *.elf
-*.iso
-*.img
-
-# Directories
-iso/
 build/
+iso/
+linux-os/build/
+linux-os/src/
+__pycache__/
+*.pyc
+*.pyo
 
-# Cross-compiler toolchain (not versioned)
-~/orion-tools/
-
-# Limine binaries (downloaded/pinned, not versioned)
+# --- Cross-Compiler Toolchain & Limine Binaries ---
+orion-tools/
 boot/limine/*.bin
+boot/limine/*.EFI
+boot/limine/*.efi
 boot/limine/*.cfg
 !boot/limine/.gitkeep
 
-# Editor / OS
+# --- Local Games, Saves, Wine Prefixes & Binary Packages ---
+Sekiro - Shadows Die Twice/
+games/
+saves/
+wineprefix/
+*.exe
+*.msi
+*.dll
+*.apk
+*.xapk
+*.pkg
+*.ipa
+*.nes
+*.sfc
+*.smc
+*.gb
+*.gbc
+*.gba
+*.z64
+*.n64
+*.v64
+*.chd
+*.PUP
+*.pup
+
+# --- Editor, OS & Logs ---
 .vscode/
+.idea/
 *.swp
 *.swo
 *~
 .DS_Store
-
-# Misc
 tags
 *.log
