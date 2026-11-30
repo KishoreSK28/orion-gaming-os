@@ -75,20 +75,10 @@ int memmap_validate(const struct limine_memmap_response *resp,
     /* Save result pointer immediately, before any function calls */
     struct memmap_validation_result *r = result;
 
-    serial_puts("memmap_validate: hello\n");
-
     volatile uint64_t *rw = (volatile uint64_t *)resp;
     uint64_t entry_count = rw[1];
     volatile uint64_t entries_array_addr = rw[2];
 
-    serial_puts("memmap_validate: entry_count=");
-    num_print_dec64(entry_count);
-    serial_putc('\n');
-    serial_puts("memmap_validate: entries_array_addr=");
-    put_uint64_hex(entries_array_addr);
-    serial_putc('\n');
-
-    serial_puts("memmap_validate: about to write entry_count\n");
     r->entry_count = entry_count;
     r->valid_count = 0;
     r->usable_count = 0;
@@ -96,6 +86,7 @@ int memmap_validate(const struct limine_memmap_response *resp,
     r->has_overlap = false;
     r->results = NULL;
     r->results_allocated = false;
+    r->overall_code = MEMMAP_OK;
 
     if (entry_count == 0) {
         r->overall_code = MEMMAP_ERR_ZERO_ENTRIES;
@@ -119,23 +110,41 @@ int memmap_validate(const struct limine_memmap_response *resp,
     r->results_allocated = false;
 
     for (uint64_t i = 0; i < count; i++) {
-        serial_puts("memmap_validate: loop i=");
-        num_print_dec64(i);
-        serial_putc('\n');
         volatile uint64_t *entry_ptr_addr =
             (volatile uint64_t *)(entries_array_addr + i * 8);
         volatile uint64_t entry_ptr_val = *entry_ptr_addr;
-        serial_puts("memmap_validate: entry_ptr_val=");
-        put_uint64_hex(entry_ptr_val);
-        serial_putc('\n');
         volatile uint64_t *entry_ptr = (volatile uint64_t *)entry_ptr_val;
         const struct limine_memmap_entry *entry =
             (const struct limine_memmap_entry *)entry_ptr;
-        serial_puts("memmap_validate: entry=");
-        put_uint64_hex((uint64_t)entry);
-        serial_putc('\n');
         validate_entry(entry, i, &r->results[i]);
-        serial_puts("memmap_validate: validate_entry returned\n");
+
+        if (r->results[i].valid) {
+            r->valid_count++;
+            if (r->results[i].usable) {
+                r->usable_count++;
+                r->total_usable_bytes += r->results[i].length;
+            }
+        }
+    }
+
+    /* Overlap detection for usable entries (O(n^2)) */
+    for (uint64_t i = 0; i < count; i++) {
+        if (!r->results[i].valid || !r->results[i].usable) {
+            continue;
+        }
+        uint64_t base_i = r->results[i].base;
+        uint64_t end_i = r->results[i].end;
+        for (uint64_t j = i + 1; j < count; j++) {
+            if (!r->results[j].valid || !r->results[j].usable) {
+                continue;
+            }
+            uint64_t base_j = r->results[j].base;
+            uint64_t end_j = r->results[j].end;
+            if (base_i < end_j && base_j < end_i) {
+                r->has_overlap = true;
+                r->overall_code = MEMMAP_ERR_OVERLAP;
+            }
+        }
     }
 
     return r->overall_code;
@@ -143,12 +152,62 @@ int memmap_validate(const struct limine_memmap_response *resp,
 
 void memmap_validation_result_free(struct memmap_validation_result *result) {
     (void)result;
+    /* No dynamic allocation used currently; static array in memmap_validate */
 }
 
 void memmap_entry_report_serial(const struct memmap_entry_result *entry) {
-    (void)entry;
+    if (!entry) {
+        return;
+    }
+    serial_puts("  [");
+    num_print_dec64(entry->index);
+    serial_puts("] base=");
+    put_uint64_hex(entry->base);
+    serial_puts(" len=");
+    put_uint64_hex(entry->length);
+    serial_puts(" end=");
+    put_uint64_hex(entry->end);
+    serial_puts(" type=");
+    serial_puts(memmap_type_name(entry->type));
+    serial_puts(" valid=");
+    serial_puts(entry->valid ? "yes" : "no");
+    if (entry->valid) {
+        serial_puts(" usable=");
+        serial_puts(entry->usable ? "yes" : "no");
+        if (entry->error_code != MEMMAP_OK) {
+            serial_puts(" err=");
+            num_print_dec64(entry->error_code);
+        }
+    }
+    serial_putc('\n');
 }
 
 void memmap_report_serial(const struct memmap_validation_result *result) {
-    (void)result;
+    if (!result) {
+        return;
+    }
+    serial_puts("=== Memory Map Validation Report ===\n");
+    serial_puts("Total entries: ");
+    num_print_dec64(result->entry_count);
+    serial_putc('\n');
+    serial_puts("Valid entries: ");
+    num_print_dec64(result->valid_count);
+    serial_putc('\n');
+    serial_puts("Usable entries: ");
+    num_print_dec64(result->usable_count);
+    serial_putc('\n');
+    serial_puts("Total usable bytes: ");
+    put_uint64_hex(result->total_usable_bytes);
+    serial_putc('\n');
+    serial_puts("Overlap detected: ");
+    serial_puts(result->has_overlap ? "YES" : "no");
+    serial_putc('\n');
+    serial_puts("Overall result: ");
+    num_print_dec64(result->overall_code);
+    serial_putc('\n');
+    serial_puts("--- Entry Details ---\n");
+    for (uint64_t i = 0; i < result->valid_count; i++) {
+        memmap_entry_report_serial(&result->results[i]);
+    }
+    serial_puts("=== End Report ===\n");
 }

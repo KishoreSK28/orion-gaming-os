@@ -1,0 +1,25 @@
+# ORION Gaming OS — Game Controller udev Rules
+# Grants unprivileged gaming session access to common USB/Bluetooth controllers
+# without requiring root privileges.
+
+# Sony DualShock 4 & DualSense (USB & Bluetooth)
+KERNEL=="hidraw*", ATTRS{idVendor}=="054c", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*054C:*", MODE="0660", TAG+="uaccess"
+
+# Microsoft Xbox / Xbox 360 / Xbox One / Series X|S
+SUBSYSTEM=="usb", ATTRS{idVendor}=="045e", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="045e", MODE="0660", TAG+="uaccess"
+
+# Nintendo Switch Pro Controller & Joy-Con
+KERNEL=="hidraw*", ATTRS{idVendor}=="057e", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*057E:*", MODE="0660", TAG+="uaccess"
+
+# Valve Steam Controller & Steam Deck
+KERNEL=="hidraw*", ATTRS{idVendor}=="28de", MODE="0660", TAG+="uaccess"
+
+# 8BitDo controllers
+KERNEL=="hidraw*", ATTRS{idVendor}=="2dc8", MODE="0660", TAG+="uaccess"
+
+# Generic evdev/joydev input devices for games
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_JOYSTICK}=="1", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="js*", MODE="0660", TAG+="uaccess"

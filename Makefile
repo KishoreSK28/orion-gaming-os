@@ -67,6 +67,9 @@ iso: $(KERNEL_ELF)
 	cp boot/limine/BOOTX64.EFI iso/EFI/BOOT/BOOTX64.EFI
 	# Copy Limine config to ESP
 	cp config/limine.conf iso/EFI/BOOT/limine.conf
+	# Copy Limine config to EFI/limine (Limine v12.x preferred location)
+	mkdir -p iso/EFI/limine
+	cp config/limine.conf iso/EFI/limine/limine.conf
 	# Copy Limine El Torito boot image
 	cp boot/limine/limine-uefi-cd.bin iso/boot/limine/limine-uefi-cd.bin
 	# Copy kernel
@@ -75,7 +78,6 @@ iso: $(KERNEL_ELF)
 	# Note: xorriso returns exit code 32 (MISHAP) because the output ISO
 	# is inside the source directory; the ISO is still created correctly.
 	xorriso -as mkisofs \
-		-e boot/limine/limine-uefi-cd.bin \
 		-no-emul-boot -boot-load-size 4 -boot-info-table \
 		--efi-boot EFI/BOOT/BOOTX64.EFI \
 		-efi-boot-part --efi-boot-image --protective-msdos-label \
