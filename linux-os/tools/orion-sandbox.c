@@ -14,6 +14,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/landlock.h>
@@ -140,6 +141,9 @@ static int setup_landlock(const char *game_dir, const char *save_dir,
     const char *dev_rw[] = {
         "/dev/null", "/dev/zero", "/dev/random", "/dev/urandom",
         "/dev/tty", "/dev/dri", "/dev/snd", "/dev/input", "/dev/ntsync",
+        "/dev/nvidia0", "/dev/nvidia1", "/dev/nvidiactl",
+        "/dev/nvidia-modeset", "/dev/nvidia-uvm", "/dev/nvidia-uvm-tools",
+        "/dev/nvidia-caps",
         "/dev/shm", "/tmp/.X11-unix",
         NULL
     };
@@ -147,10 +151,21 @@ static int setup_landlock(const char *game_dir, const char *save_dir,
         add_landlock_path(ruleset_fd, dev_rw[i], rw_access);
     }
 
-    /* Allow Wayland / PipeWire runtime dir (never $HOME) */
+    /* Allow ONLY specific Wayland & PipeWire/Pulse audio sockets (never all of XDG_RUNTIME_DIR,
+     * which contains D-Bus, systemd/private, SSH/GPG agent sockets!) */
     const char *xdg_rt = getenv("XDG_RUNTIME_DIR");
     if (xdg_rt && xdg_rt[0] == '/') {
-        add_landlock_path(ruleset_fd, xdg_rt, rw_access);
+        char sock[PATH_MAX];
+        const char *wl = getenv("WAYLAND_DISPLAY");
+        if (!wl || !wl[0]) wl = "wayland-0";
+        snprintf(sock, sizeof(sock), "%s/%s", xdg_rt, wl);
+        add_landlock_path(ruleset_fd, sock, rw_access);
+
+        const char *audio_socks[] = { "pipewire-0", "pulse/native", NULL };
+        for (int i = 0; audio_socks[i]; i++) {
+            snprintf(sock, sizeof(sock), "%s/%s", xdg_rt, audio_socks[i]);
+            add_landlock_path(ruleset_fd, sock, rw_access);
+        }
     }
 
     /* Allow Wine server socket dir (/tmp/.wine-<uid>) without exposing all of /tmp */
@@ -206,8 +221,10 @@ static int isolate_network(void) {
     uid_t uid = getuid();
     gid_t gid = getgid();
 
-    if (unshare(CLONE_NEWUSER | CLONE_NEWNET) < 0) {
-        return -1;
+    if (unshare(CLONE_NEWUSER | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS) < 0) {
+        if (unshare(CLONE_NEWUSER | CLONE_NEWNET) < 0) {
+            return -1;
+        }
     }
 
     int fd = open("/proc/self/setgroups", O_WRONLY);
@@ -254,37 +271,72 @@ static int setup_seccomp_bpf(void) {
         __NR_setns,
     };
 
+    const int blocked_i386[] = {
+        21,  /* mount */
+        26,  /* ptrace */
+        52,  /* umount2 */
+        61,  /* chroot */
+        87,  /* swapon */
+        88,  /* reboot */
+        101, /* ioperm */
+        110, /* iopl */
+        115, /* swapoff */
+        128, /* init_module */
+        129, /* delete_module */
+        217, /* pivot_root */
+        283, /* kexec_load */
+        286, /* add_key */
+        287, /* request_key */
+        288, /* keyctl */
+        310, /* unshare */
+        346, /* setns */
+        347, /* process_vm_readv */
+        348, /* process_vm_writev */
+        350, /* finit_module */
+        357, /* bpf */
+    };
+
     const size_t n_blocked = sizeof(blocked_syscalls) / sizeof(blocked_syscalls[0]);
-    struct sock_filter filter[64];
+    const size_t n_i386    = sizeof(blocked_i386) / sizeof(blocked_i386[0]);
+    struct sock_filter filter[128];
     size_t idx = 0;
 
-    /* Validate x86_64 or i386 (WoW64 / 32-bit Wine & Steam games) */
+    /* Load syscall architecture */
     filter[idx++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
                                                  offsetof(struct seccomp_data, arch));
-    /* If i386 compat (Wine WoW64 / 32-bit games), jump straight to ALLOW */
+    /* If x86_64, jump to x86_64 denylist (skip 2 instructions: i386 check + kill) */
+    filter[idx++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,
+                                                 AUDIT_ARCH_X86_64, 2, 0);
+    /* If i386 compat (Wine WoW64 / 32-bit games), jump to i386 denylist */
     filter[idx++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,
                                                  AUDIT_ARCH_I386,
                                                  (uint8_t)(n_blocked + 3), 0);
-    /* If x86_64, proceed to x86_64 denylist; otherwise kill unknown arch */
-    filter[idx++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,
-                                                 AUDIT_ARCH_X86_64, 1, 0);
+    /* Kill unknown architectures */
     filter[idx++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS);
 
-    /* Load syscall number */
+    /* --- x86_64 denylist --- */
     filter[idx++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
                                                  offsetof(struct seccomp_data, nr));
-
-    /* Deny each blocked x86_64 syscall with EPERM */
     for (size_t i = 0; i < n_blocked; i++) {
-        uint8_t jump_to_deny = (uint8_t)(n_blocked - i);
+        uint8_t jump_to_deny = (uint8_t)((n_blocked - i) + n_i386 + 2);
         filter[idx++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,
                                                      (uint32_t)blocked_syscalls[i],
                                                      jump_to_deny, 0);
     }
-
-    /* Default allow (normal game syscalls: Vulkan/DRM, futex/ntsync, audio, input) */
     filter[idx++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
-    /* Deny target */
+
+    /* --- i386 denylist (closes int 0x80 bypass while allowing Wine WoW64) --- */
+    filter[idx++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
+                                                 offsetof(struct seccomp_data, nr));
+    for (size_t i = 0; i < n_i386; i++) {
+        uint8_t jump_to_deny = (uint8_t)(n_i386 - i);
+        filter[idx++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,
+                                                     (uint32_t)blocked_i386[i],
+                                                     jump_to_deny, 0);
+    }
+    filter[idx++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+
+    /* Shared deny target */
     filter[idx++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K,
                                                  SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA));
 
@@ -303,6 +355,23 @@ static int setup_seccomp_bpf(void) {
 #endif
 }
 
+static void setup_workspace_env(const char *ws) {
+    char p[PATH_MAX + 64];
+    mkdir(ws, 0700);
+    snprintf(p, sizeof(p), "%s/home", ws);              mkdir(p, 0700);
+    setenv("HOME", p, 1);
+    snprintf(p, sizeof(p), "%s/home/.config", ws);      mkdir(p, 0700);
+    setenv("XDG_CONFIG_HOME", p, 1);
+    snprintf(p, sizeof(p), "%s/home/.local", ws);       mkdir(p, 0700);
+    snprintf(p, sizeof(p), "%s/home/.local/share", ws); mkdir(p, 0700);
+    setenv("XDG_DATA_HOME", p, 1);
+    snprintf(p, sizeof(p), "%s/home/.cache", ws);       mkdir(p, 0700);
+    setenv("XDG_CACHE_HOME", p, 1);
+    snprintf(p, sizeof(p), "%s/tmp", ws);               mkdir(p, 0700);
+    setenv("TMPDIR", p, 1);
+    snprintf(p, sizeof(p), "%s/saves", ws);             mkdir(p, 0700);
+}
+
 static void usage(const char *prog) {
     fprintf(stderr,
         "Usage: %s [OPTIONS] -- <command> [args...]\n"
@@ -310,10 +379,11 @@ static void usage(const char *prog) {
         "Options:\n"
         "  --game-dir <dir>        Game install directory (read-only)\n"
         "  --save-dir <dir>        Game save directory (read-write)\n"
+        "  --workspace <dir>       Dedicated Quarantine Workspace (fake HOME + isolated tmp/saves)\n"
         "  --allow-ro <path>       Additional user-approved read-only path\n"
         "  --allow-rw <path>       Additional user-approved read-write path\n"
         "  --allow-net             Grant network access (denied by default)\n"
-        "  --trust <level>         official | drm-free | untrusted (default: drm-free)\n"
+        "  --trust <level>         official | drm-free | consented-quarantine | untrusted\n"
         "  --verbose               Print active sandbox policy\n",
         prog);
 }
@@ -321,6 +391,7 @@ static void usage(const char *prog) {
 int main(int argc, char *argv[]) {
     const char *game_dir = NULL;
     const char *save_dir = NULL;
+    const char *workspace = NULL;
     const char *trust = "drm-free";
     const char *extra_ro[32];
     const char *extra_rw[32];
@@ -338,6 +409,8 @@ int main(int argc, char *argv[]) {
             game_dir = argv[++i];
         } else if (strcmp(argv[i], "--save-dir") == 0 && i + 1 < argc) {
             save_dir = argv[++i];
+        } else if (strcmp(argv[i], "--workspace") == 0 && i + 1 < argc) {
+            workspace = argv[++i];
         } else if (strcmp(argv[i], "--allow-ro") == 0 && i + 1 < argc && extra_ro_count < 32) {
             extra_ro[extra_ro_count++] = argv[++i];
         } else if (strcmp(argv[i], "--allow-rw") == 0 && i + 1 < argc && extra_rw_count < 32) {
@@ -363,23 +436,41 @@ int main(int argc, char *argv[]) {
         return 2;
     }
 
-    if (strcmp(trust, "untrusted") == 0) {
+    bool is_quarantined = (strcmp(trust, "untrusted") == 0 ||
+                           strcmp(trust, "consented-quarantine") == 0);
+    if (is_quarantined) {
         fprintf(stderr,
-            "[orion-sandbox] WARNING: Running UNTRUSTED binary in restricted sandbox "
-            "(network forced OFF, host filesystem blocked).\n");
+            "[orion-sandbox] WARNING: Running %s binary in restricted Quarantine Workspace "
+            "(network forced OFF, real $HOME & host filesystem blocked).\n",
+            strcmp(trust, "untrusted") == 0 ? "UNTRUSTED" : "CONSENTED-QUARANTINE");
         allow_net = false;
     }
 
-    if (verbose) {
-        fprintf(stderr, "[orion-sandbox] trust=%s net=%s game_dir=%s save_dir=%s\n",
-                trust, allow_net ? "allowed" : "denied",
-                game_dir ? game_dir : "(none)",
-                save_dir ? save_dir : "(none)");
+    if (workspace) {
+        setup_workspace_env(workspace);
+        if (extra_rw_count < 32) {
+            extra_rw[extra_rw_count++] = workspace;
+        }
     }
 
-    /* 1. Isolate network by default */
+    if (verbose) {
+        fprintf(stderr, "[orion-sandbox] trust=%s net=%s game_dir=%s save_dir=%s workspace=%s\n",
+                trust, allow_net ? "allowed" : "denied",
+                game_dir ? game_dir : "(none)",
+                save_dir ? save_dir : "(none)",
+                workspace ? workspace : "(none)");
+    }
+
+    /* 1. Isolate network by default (fail closed for untrusted / quarantined binaries!) */
     if (!allow_net) {
         if (isolate_network() < 0) {
+            const char *allow_degraded = getenv("ORION_ALLOW_DEGRADED_NETNS");
+            if (is_quarantined && !(allow_degraded && strcmp(allow_degraded, "1") == 0)) {
+                fprintf(stderr,
+                    "[orion-sandbox] ERROR: refusing to run UNTRUSTED/QUARANTINED binary without network isolation (%s)\n",
+                    strerror(errno));
+                return 1;
+            }
             fprintf(stderr, "[orion-sandbox] WARN: network namespace isolation unavailable (%s)\n",
                     strerror(errno));
         }

@@ -1,0 +1,4 @@
+# ORION Gaming OS — NTSYNC Device Permissions
+# Grants unprivileged gaming sessions (Ring 3 / orion-sandbox) access to /dev/ntsync
+# for fast Wine/Proton NT synchronization without root privileges.
+KERNEL=="ntsync", MODE="0660", GROUP="render", TAG+="uaccess"

@@ -1,0 +1,9 @@
+[Unit]
+Description=ORION Gaming OS — Throttled Background Services Slice (Anti-Bloat Cap)
+
+[Slice]
+# Prevent Windows-style background CPU/IO spikes during gameplay
+CPUQuota=15%
+CPUWeight=20
+IOWeight=20
+TasksMax=128
