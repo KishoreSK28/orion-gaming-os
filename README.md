@@ -89,4 +89,9 @@ initialized if available.
 
 ## License
 
-See LICENSE.
+Original ORION Gaming OS code, scripts, configurations, and documentation are
+licensed under the **ORION Non-Commercial Personal Use License v1.0**
+(personal, educational, and non-commercial use only — no selling or commercial
+use without written permission). See [LICENSE](LICENSE) for full terms and
+third-party open-source component notices (Linux kernel GPL-2.0, Limine, Mesa,
+Wayfire, PipeWire, Wine/DXVK, etc.).

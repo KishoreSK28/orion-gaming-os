@@ -1,0 +1,7 @@
+[Unit]
+Description=ORION Gaming OS — High-Priority Game Execution Slice
+
+[Slice]
+CPUWeight=1000
+IOWeight=1000
+OOMScoreAdjust=-200

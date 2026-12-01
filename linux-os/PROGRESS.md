@@ -11,11 +11,13 @@ Status labels follow ORION's classification:
 
 - **Phase 1 — Linux Kernel & Bootable Initramfs:** **Tested** ✅ (6/6 capability checks passing)
 - **Phase 2 — Persistent Gaming Rootfs & Graphics Stack:** **Tested** ✅ (11/11 checks passing in QEMU: ext4 rootfs, DRM GPU, Vulkan `llvmpipe`/Mesa ICDs, Gamescope, `vkcube`, controller udev rules, live in-QEMU sandbox)
-- **Phase 3 — `orion-sandbox`:** **Tested** ✅ (Landlock + user/net namespaces + `seccomp-bpf` + trust levels; 31/31 tests passing + verified in QEMU)
+- **Phase 3 — `orion-sandbox`:** **Tested** ✅ (Landlock + narrow XDG sockets + user/net/IPC/UTS namespaces + fail-closed `untrusted` netns + `seccomp-bpf` x86_64 & i386 + Quarantine Workspaces; 43/43 tests passing + verified in QEMU)
 - **Phase 4 — `orion-run`:** **Tested** ✅ (40/40 tests passing: magic-byte detection + sandboxed dispatch for ELF, AppImage, `.exe`, `.msi`, `.apk`, PS3 `.pkg`, PS4 `.pkg`, and RetroArch/libretro retro/homebrew cores)
 - **Phase 5 — Optional ORION Game Hub:** **Tested** ✅ (13/13 tests passing: unified library CLI + controller/keyboard local UI, explicit Steam/local scan, per-game permission toggles, untrusted warnings, end-to-end sandboxed launch)
 - **Phase 6 — Packaging, A/B Atomic Updates & UEFI Hardware Image:** **Tested** ✅ (14/14 tests passing: rootless GPT UEFI A/B disk image, Secure Boot DB keys & signed manifest, atomic slot switching/rollback, live real-UEFI OVMF boot)
-- **Phase 7 — macOS-Style Glass Desktop & Daily-Driver Userspace:** **Tested** ✅ (15/15 tests passing: macOS frosted-glass UI, Wayfire & Hyprland GPU Kawase blur configs, systemd auto-boot session, full Debian `mmdebstrap` desktop+runtimes builder)
+- **Phase 7 — macOS-Style Glass Desktop & Daily-Driver Userspace:** **Tested** ✅ (19/19 tests passing: macOS frosted-glass UI + 5-step OOBE, Wayfire & Hyprland GPU Kawase blur configs, autologin session, full Debian `mmdebstrap` desktop+runtimes builder)
+- **Phase 8 — Bare-Metal Hardware, Anti-Lag Engine, Shader Cache, Vulkan Overlay & Native Shell:** **In development** (8A & 8B + Anti-Lag dGPU PRIME/DXVK/cgroup cap **Tested** ✅ — 27/27 tests passing; 8C C/Vulkan HUD overlay & 8D native C/Wayland shell planned next)
+- **Phase 9 — Bare-Metal Network, Wi-Fi, Ethernet, Bluetooth, Audio & Multimedia:** **Tested** ✅ (22/22 tests passing: MT7921 Wi-Fi, Realtek r8169 Ethernet, Intel VMD/USB boot, BlueZ BT, PipeWire + HDA/SOF/HDMI audio, GStreamer/FFmpeg/MPV/VA-API, macOS Glass Control Center)
 - **From-Scratch Kernel (`../kernel/`):** Preserved untouched at tag `phase1-boot`
 
 ---
@@ -85,9 +87,24 @@ Status labels follow ORION's classification:
 ---
 
 ### Phase 7 — macOS-Style Glass Desktop Shell & Daily-Driver Userspace (`Tested` ✅)
-- [x] **7A — ORION Glass Shell UI & First-Boot Setup Wizard (OOBE)** (`hub/orion-hub.py`: macOS-style frosted glass top menu bar, floating category dock, 5-step first-boot OS setup wizard for account, disk/partitions, glass UI theme, gaming runtimes, and initial game scan; live HTTP & API tested) — *Tested*
+- [x] **7A — ORION Glass Shell UI, OOBE & Quarantine Workspaces** (`hub/orion-hub.py`: macOS-style frosted glass desktop, 5-step first-boot OS setup wizard with GPU/driver detection, CSRF + Origin + XSS protection, offline signature check, SHA-256-pinned Consent Modal, dedicated per-game Quarantine Workspaces & one-click Wipe WS; 27/27 tests passing) — *Tested*
 - [x] **7B — Glass Wayland Compositor & Auto-Boot Session** (`desktop/wayfire.ini` with GPU Kawase blur, `desktop/hyprland.conf` with blur + 16px rounding, `desktop/orion-session.sh`, `getty@tty1` autologin + Wayfire auto-launch) — *Tested* (`tests/test_phase7_desktop.sh`, 19/19 passing)
 - [x] **7C — Full Daily-Driver Desktop & Multi-Format Runtimes Builder** (`scripts/build-desktop-rootfs.sh`: rootless `mmdebstrap` / `debootstrap` builder bundling `systemd`, `NetworkManager`, `PipeWire`, `BlueZ`, `Mesa Vulkan`, `Gamescope`, `Wayfire`, `Chromium`, `Wine + DXVK`, `RetroArch + libretro cores`, and ORION tools; run `sudo apt-get install -y mmdebstrap && make -C linux-os desktop-rootfs` to build the full 6 GB image) — *Implemented*
+
+---
+
+### Phase 8 — Bare-Metal Hardware, Shader Cache, Vulkan Overlay & Native Shell (`In development`)
+- [x] **8A — Bare-Metal Hardware, GPU Driver Pipeline & Anti-Lag Engine** (`config/99-orion-gaming.conf` with `vm.max_map_count=2147483642` & `split_lock_mitigate=0`, `config/60-orion-ntsync.rules`, `config/orion-game.slice` + `config/orion-background.slice` cgroup background CPU/task cap, `tools/orion-gamemode.sh`, auto NVIDIA/AMD dGPU PRIME offload + DXVK auto-install in `orion-run.c`, `tests/test_phase8_hardware.sh`) — *Tested* (`27/27` passing)
+- [x] **8B — Dynamic Per-Game Shader Cache & Runtime Version Switcher** (`tools/orion-run.c` isolates `MESA_SHADER_CACHE_DIR`, `DXVK_STATE_CACHE_PATH`, `VKD3D_SHADER_CACHE_PATH`, `__GL_SHADER_DISK_CACHE_PATH` per game + sets `PROTON_USE_NTSYNC=1`; `--runtime <name>` & `orion-hub runtimes` switch Wine/Proton-GE builds in `/var/lib/orion/runtimes/` without touching immutable root) — *Tested* (`21/21` passing)
+- [ ] **8C — Native C/Vulkan In-Game Overlay & Controller Daemon (`orion-overlay`)** (`libVkLayer_orion.so` Vulkan implicit layer for FPS/1% low/GPU/sandbox badge HUD + `evdev` gamepad chord daemon for live FSR/governor/network quick-menu) — *Planned*
+- [ ] **8D — Native C/Wayland Desktop Shell Upgrade** (replace Python/browser shell with low-RAM C + Wayland + custom GLSL Kawase blur & chromatic aberration shaders) — *Planned*
+
+---
+
+### Phase 9 — Bare-Metal Network, Wi-Fi, Ethernet, Bluetooth, Audio & Multimedia (`Tested` ✅)
+- [x] **Bare-Metal Kernel Drivers (`config/orion-gaming.fragment`):** NVMe + Intel VMD (`CONFIG_VMD=y`), SATA SSD/HDD (`CONFIG_SATA_AHCI=y`), USB pen drives (`CONFIG_USB_STORAGE=y`, `CONFIG_USB_UAS=y`), SD/microSD cards (`CONFIG_MMC_SDHCI_PCI=y`, `CONFIG_MMC_REALTEK_*`), exFAT/NTFS3/Btrfs filesystems, MediaTek MT7921 Wi-Fi, Intel `iwlwifi`, Realtek `r8169` Ethernet, Bluetooth USB + HID gamepads, Intel HDA/SOF/NVIDIA HDMI Audio, and UVC Webcam — *Implemented*
+- [x] **Full Connectivity, Storage & Multimedia Userspace (`scripts/build-desktop-rootfs.sh`):** `udisks2` (USB/SD auto-mount), `exfatprogs`/`ntfs-3g`/`btrfs-progs`/`nvme-cli`, `NetworkManager`, `wpasupplicant`, `iw`, `rfkill`, `bluez`, `pipewire`/`wireplumber`/`alsa-utils`, `firmware-mediatek`/`firmware-realtek`/`firmware-iwlwifi`/`firmware-sof-signed`, `GStreamer` + `FFmpeg` + `MPV` + `mesa-va-drivers`, `wlr-randr`/`kanshi`, `LINUX_MODULES_DIR` support — *Tested*
+- [x] **ORION Glass Control Center, Native Waybar Top Bar & Hardware Diagnostics (`hub/orion-hub.py`, `tools/orion-hw-test.sh`, `desktop/waybar-config.json`, `desktop/waybar-style.css`):** Native Wayland macOS frosted-glass top bar (`waybar`), top-right Control Center popover with live Wi-Fi AP scanning & join, Bluetooth device scan & Connect/Disconnect, PipeWire volume slider, multi-monitor VRR + Extend/Mirror/External switcher (`wlr-randr`/`kanshi`), and 8-subsystem Hardware & Clipboard Diagnostics UI (`tests/test_phase9_connectivity.sh`, 32/32 passing) — *Tested*
 
 ---
 
@@ -108,6 +125,15 @@ make -C linux-os test-hub
 
 # Run automated Phase 7 Glass Desktop & builder tests
 make -C linux-os test-desktop
+
+# Run automated Phase 8A/8B hardware, sysctl, shader cache & runtime tests
+make -C linux-os test-phase8
+
+# Run automated Phase 9 bare-metal connectivity, audio & multimedia tests
+make -C linux-os test-phase9
+
+# Run live 8-subsystem hardware & desktop self-test
+make -C linux-os hw-test
 
 # Preview ORION's macOS-style Glass Desktop Shell right now (kiosk / browser)
 make -C linux-os session

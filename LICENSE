@@ -1,0 +1,90 @@
+ORION Non-Commercial Personal Use License
+Version 1.0 — Source-Available (Non-Commercial)
+
+Copyright (c) 2026 Kishore (ORION Gaming OS)
+All rights reserved.
+
+===============================================================================
+1. GRANT OF PERSONAL & NON-COMMERCIAL LICENSE
+===============================================================================
+Permission is hereby granted, free of charge, to any individual or non-profit
+educational institution obtaining a copy of this software and associated
+documentation files (the "Software"), to use, copy, study, modify, merge,
+publish, and distribute copies of the Software strictly for PERSONAL,
+EDUCATIONAL, AND NON-COMMERCIAL PURPOSES, subject to the conditions below.
+
+===============================================================================
+2. NON-COMMERCIAL RESTRICTION & DEFINITIONS
+===============================================================================
+"Commercial Use" means selling, reselling, sublicensing for a fee, bundling
+into a commercial product, pre-installing on hardware devices for sale, or
+otherwise distributing or using the Software for direct or indirect monetary
+compensation or commercial advantage.
+
+You may NOT engage in Commercial Use of the Software, in whole or in part,
+without prior written permission from the copyright holder.
+
+Permitted Non-Commercial Uses (explicitly allowed):
+  a) Running ORION Gaming OS on your own personal PC or hardware to play
+     legally owned games (including commercial games purchased from Steam,
+     GOG, Epic, itch.io, or DRM-free stores).
+  b) Studying, auditing, testing, or modifying the Software for personal
+     learning, portfolio review, or academic/university coursework.
+  c) Creating independent reviews, tutorials, benchmarks, or videos about
+     ORION Gaming OS.
+
+===============================================================================
+3. ATTRIBUTION & NOTICE PRESERVATION
+===============================================================================
+The above copyright notice, this license text, and the Third-Party Components
+Notice below must be included in all copies or substantial portions of the
+Software, including any modified or redistributed non-commercial forks.
+
+===============================================================================
+4. TRADEMARKS & BRANDING
+===============================================================================
+This license does not grant any rights to use the "ORION" or "ORION Gaming OS"
+name, logos, or branding to endorse or promote modified derivative works
+without prior written permission. Modified forks must clearly state that they
+are unofficial modifications.
+
+===============================================================================
+5. TERMINATION
+===============================================================================
+Any use or distribution of the Software in violation of Section 2 (Non-Commercial
+Restriction) automatically terminates your rights under this license.
+
+===============================================================================
+6. DISCLAIMER OF WARRANTY & LIMITATION OF LIABILITY
+===============================================================================
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT.
+
+OPERATING SYSTEM SOFTWARE, DISK IMAGE BUILDERS, AND LOW-LEVEL SYSTEM TOOLS
+CARRY INHERENT RISK OF DATA LOSS IF MISCONFIGURED OR FLASHED TO THE WRONG
+STORAGE DEVICE. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+FOR ANY CLAIM, DAMAGES, DATA LOSS, HARDWARE DAMAGE, OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+===============================================================================
+7. THIRD-PARTY COMPONENTS & GPL-2.0 COMPLIANCE NOTICE
+===============================================================================
+This license applies strictly to original ORION Gaming OS source code, C tools
+(including orion-sandbox and orion-run), build scripts, configurations, UI
+files, and documentation authored in this repository.
+
+External third-party software used, compiled, or bundled when building ORION
+OS images remains governed exclusively by its own respective open-source
+licenses — including, without limitation:
+  - Linux Kernel:    GNU General Public License v2.0 (GPL-2.0)
+  - Limine:          BSD-2-Clause License
+  - Debian / GNU:    GPL / LGPL / MIT / Apache / BSD (per package)
+  - Mesa & Vulkan:   MIT / Apache-2.0
+  - Wayfire / Hyprland / PipeWire / Wine / DXVK / RetroArch: respective FOSS licenses
+
+Nothing in this license adds restrictions to the Linux kernel or any other
+GPL-licensed component. If compiled binary OS images (.img / .iso) containing
+the Linux kernel are distributed, the corresponding Linux kernel source code,
+configuration, and build instructions remain available under GPL-2.0.

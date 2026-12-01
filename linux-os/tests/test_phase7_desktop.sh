@@ -57,6 +57,7 @@ assert_contains "desktop builder plan succeeds" "$plan" "ORION_DESKTOP_PLAN_OK"
 # 4. Live Glass UI HTTP server test
 TMPDIR="$(mktemp -d)"
 trap 'kill "${SRV_PID:-}" 2>/dev/null || true; rm -rf "$TMPDIR"' EXIT
+export ORION_HUB_WORKSPACES="$TMPDIR/workspaces"
 DB="$TMPDIR/lib.json"
 printf '\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00' > "$TMPDIR/demo.elf"
 python3 "$OS_DIR/hub/orion-hub.py" --db "$DB" add "$TMPDIR/demo.elf" --name "Glass Demo" >/dev/null
@@ -85,9 +86,73 @@ assert_contains "First-boot OOBE starts incomplete" "$setup_before" '"completed"
 sysinfo="$(python3 -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:$PORT/api/system-info').read().decode())")"
 assert_contains "OOBE /api/system-info reports kernel & runtimes" "$sysinfo" '"linux-elf": true'
 
-setup_done="$(python3 -c "import json, urllib.request; req = urllib.request.Request('http://127.0.0.1:$PORT/api/setup/complete', data=json.dumps({'username':'kishore','hostname':'orion-pc','glass_style':'deep','accent':'#a78bfa','runtimes':['linux-elf','windows-pe']}).encode(), headers={'Content-Type':'application/json'}); print(urllib.request.urlopen(req).read().decode())")"
+# Extract session CSRF token from HTML
+CSRF_TOKEN="$(echo "$html" | grep -oE 'ORION_TOKEN = "[0-9a-f]+"' | head -n1 | cut -d'"' -f2)"
+
+# POST without CSRF token MUST fail with 403
+no_tok_code="$(python3 -c "import json, urllib.request, urllib.error
+try:
+    req = urllib.request.Request('http://127.0.0.1:$PORT/api/setup/complete', data=b'{}', headers={'Content-Type':'application/json'})
+    urllib.request.urlopen(req)
+    print(200)
+except urllib.error.HTTPError as e:
+    print(e.code)")"
+assert_contains "POST without CSRF token rejected (403)" "$no_tok_code" "403"
+
+# POST with evil cross-origin MUST fail with 403
+evil_code="$(python3 -c "import json, urllib.request, urllib.error
+try:
+    req = urllib.request.Request('http://127.0.0.1:$PORT/api/setup/complete', data=b'{}', headers={'Content-Type':'application/json','X-Orion-Token':'$CSRF_TOKEN','Origin':'https://evil.example'})
+    urllib.request.urlopen(req)
+    print(200)
+except urllib.error.HTTPError as e:
+    print(e.code)")"
+assert_contains "POST from non-localhost Origin rejected (403)" "$evil_code" "403"
+
+setup_done="$(python3 -c "import json, urllib.request; req = urllib.request.Request('http://127.0.0.1:$PORT/api/setup/complete', data=json.dumps({'username':'kishore','hostname':'orion-pc','glass_style':'deep','accent':'#a78bfa','runtimes':['linux-elf','windows-pe']}).encode(), headers={'Content-Type':'application/json','X-Orion-Token':'$CSRF_TOKEN'}); print(urllib.request.urlopen(req).read().decode())")"
 assert_contains "OOBE /api/setup/complete marks setup done" "$setup_done" '"completed": true'
 assert_contains "OOBE persists custom username" "$setup_done" '"username": "kishore"'
+
+# 5. Quarantine Workspace Consent, Wipe & SHA-256 Tamper Detection
+export ORION_HUB_WORKSPACES="$TMPDIR/workspaces"
+printf '\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00' > "$TMPDIR/unverified.elf"
+add_u="$(python3 "$OS_DIR/hub/orion-hub.py" --db "$DB" add "$TMPDIR/unverified.elf" --name "Unverified Test" --trust untrusted)"
+UID_G="$(echo "$add_u" | awk '{for(i=1;i<=NF;i++) if($i~/^id=/) {sub(/^id=/,"",$i); print $i}}')"
+
+# 5a. Launch before consent MUST return 403
+pre_code="$(python3 -c "import json, urllib.request, urllib.error
+try:
+    req = urllib.request.Request('http://127.0.0.1:$PORT/api/launch', data=json.dumps({'id':'$UID_G'}).encode(), headers={'Content-Type':'application/json','X-Orion-Token':'$CSRF_TOKEN'})
+    urllib.request.urlopen(req); print(200)
+except urllib.error.HTTPError as e: print(e.code)")"
+assert_contains "Unverified binary blocked before consent (403)" "$pre_code" "403"
+
+# 5b. Grant consent -> provisions Quarantine Workspace + consent.json
+c_out="$(python3 -c "import json, urllib.request; req = urllib.request.Request('http://127.0.0.1:$PORT/api/consent', data=json.dumps({'id':'$UID_G'}).encode(), headers={'Content-Type':'application/json','X-Orion-Token':'$CSRF_TOKEN'}); print(urllib.request.urlopen(req).read().decode())")"
+assert_contains "Consent transitions game to consented-quarantine" "$c_out" '"trust": "consented-quarantine"'
+WS_PATH="$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['workspace'])" "$c_out")"
+assert_contains "Workspace consent.json created" "$(cat "$WS_PATH/consent.json")" '"sha256":'
+
+# 5c. Wipe workspace erases dropped files in ws/home
+echo "DROPPED_MALWARE" > "$WS_PATH/home/evil.bin"
+w_out="$(python3 -c "import json, urllib.request; req = urllib.request.Request('http://127.0.0.1:$PORT/api/workspace/wipe', data=json.dumps({'id':'$UID_G'}).encode(), headers={'Content-Type':'application/json','X-Orion-Token':'$CSRF_TOKEN'}); print(urllib.request.urlopen(req).read().decode())")"
+assert_contains "Wipe workspace succeeds" "$w_out" "Wiped Quarantine Workspace"
+if [ ! -e "$WS_PATH/home/evil.bin" ]; then
+    echo "  [PASS] Wipe workspace eradicated dropped file"
+    PASS=$((PASS + 1))
+else
+    echo "  [FAIL] Dropped file survived workspace wipe!"
+    FAIL=$((FAIL + 1))
+fi
+
+# 5d. Tampering with binary invalidates SHA-256 consent (409)
+printf 'X' >> "$TMPDIR/unverified.elf"
+tamper_code="$(python3 -c "import json, urllib.request, urllib.error
+try:
+    req = urllib.request.Request('http://127.0.0.1:$PORT/api/launch', data=json.dumps({'id':'$UID_G'}).encode(), headers={'Content-Type':'application/json','X-Orion-Token':'$CSRF_TOKEN'})
+    urllib.request.urlopen(req); print(200)
+except urllib.error.HTTPError as e: print(e.code)")"
+assert_contains "Tampered binary revokes consent and blocks launch (409)" "$tamper_code" "409"
 
 echo
 echo "=== Summary: $PASS passed, $FAIL failed ==="

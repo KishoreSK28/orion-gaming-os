@@ -14,6 +14,10 @@
 *.jks
 *.sig
 *.asc
+*.pub
+*.mok
+*.esl
+*.auth
 .env
 .env.*
 keys/
@@ -21,6 +25,7 @@ secrets/
 linux-os/build/keys/
 library.json
 setup.json
+consent.json
 
 # --- OS Images, Disks, Rootfs, Kernels & Release Archives ---
 *.img
@@ -64,11 +69,15 @@ boot/limine/*.efi
 boot/limine/*.cfg
 !boot/limine/.gitkeep
 
-# --- Local Games, Saves, Wine Prefixes & Binary Packages ---
+# --- Local Games, Saves, Workspaces, Shader Caches & Binary Packages ---
 Sekiro - Shadows Die Twice/
 games/
 saves/
+workspaces/
+shader-cache/
+runtimes/
 wineprefix/
+*.dxvk-cache
 *.exe
 *.msi
 *.dll

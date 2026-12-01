@@ -13,12 +13,14 @@ Follows docs/gaming/game-hub.md and docs/gaming/game-sandbox.md:
 """
 
 import argparse
+import datetime
 import hashlib
 import http.server
 import json
 import os
 import platform
 import re
+import secrets
 import shutil
 import signal
 import socketserver
@@ -32,6 +34,61 @@ OS_DIR = SCRIPT_DIR.parent
 DEFAULT_RUNNER = OS_DIR / "build" / "orion-run"
 DEFAULT_DB = Path(os.environ.get("ORION_HUB_DB", Path.home() / ".config" / "orion" / "library.json"))
 DEFAULT_SAVES = Path(os.environ.get("ORION_HUB_SAVES", Path.home() / ".local" / "share" / "orion" / "saves"))
+DEFAULT_WORKSPACES = Path(os.environ.get("ORION_HUB_WORKSPACES", Path.home() / ".local" / "share" / "orion" / "workspaces"))
+
+
+def compute_sha256(path_str: str) -> str:
+    h = hashlib.sha256()
+    with open(path_str, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def verify_binary_signature(path_str: str, fmt: str) -> tuple[bool, str]:
+    """Offline cryptographic signature check (zero telemetry)."""
+    if fmt in ("windows-pe", "windows-msi") and shutil.which("osslsigncode"):
+        proc = subprocess.run(
+            ["osslsigncode", "verify", "-in", path_str],
+            capture_output=True, text=True,
+        )
+        if proc.returncode == 0 and "Succeeded" in proc.stdout:
+            return True, "authenticode-valid"
+        return False, "unsigned-or-invalid"
+    if fmt == "android-apk" and shutil.which("apksigner"):
+        proc = subprocess.run(
+            ["apksigner", "verify", path_str],
+            capture_output=True, text=True,
+        )
+        if proc.returncode == 0:
+            return True, "apk-signed"
+        return False, "apk-unsigned-or-invalid"
+    return False, "unverified-local"
+
+
+def provision_workspace(gid: str, binary_path: str, sha256_hex: str) -> Path:
+    ws = DEFAULT_WORKSPACES / gid
+    for sub in ("home", "tmp", "saves"):
+        (ws / sub).mkdir(parents=True, exist_ok=True)
+    receipt = {
+        "game_id": gid,
+        "binary_path": binary_path,
+        "sha256": sha256_hex,
+        "consented_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    }
+    (ws / "consent.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+    return ws
+
+
+def wipe_workspace(ws_path: Path) -> None:
+    for sub in ("home", "tmp"):
+        target = ws_path / sub
+        if target.exists():
+            shutil.rmtree(target, ignore_errors=True)
+        target.mkdir(parents=True, exist_ok=True)
+    wp = ws_path / "saves" / "wineprefix"
+    if wp.exists():
+        shutil.rmtree(wp, ignore_errors=True)
 
 
 def setup_file_for(db_path: Path) -> Path:
@@ -62,6 +119,229 @@ def save_setup(db_path: Path, data: dict) -> None:
     with tmp.open("w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, sort_keys=True)
     tmp.replace(sf)
+
+
+def detect_gpus() -> dict:
+    vendors = set()
+    pci_dir = Path("/sys/bus/pci/devices")
+    if pci_dir.is_dir():
+        for dev in pci_dir.iterdir():
+            try:
+                cls = (dev / "class").read_text().strip()
+                if not cls.startswith("0x03"):
+                    continue
+                ven = (dev / "vendor").read_text().strip().lower()
+                if ven == "0x10de":
+                    vendors.add("nvidia")
+                elif ven == "0x1002":
+                    vendors.add("amd")
+                elif ven == "0x8086":
+                    vendors.add("intel")
+            except OSError:
+                continue
+    nvidia_ready = (
+        Path("/dev/nvidia0").exists()
+        or Path("/usr/share/vulkan/icd.d/nvidia_icd.json").exists()
+        or Path("/etc/vulkan/icd.d/nvidia_icd.json").exists()
+    )
+    return {
+        "vendors": sorted(vendors),
+        "has_nvidia": "nvidia" in vendors,
+        "has_amd": "amd" in vendors,
+        "has_intel": "intel" in vendors,
+        "nvidia_driver_ready": nvidia_ready,
+        "dxvk_ready": bool(shutil.which("dxvk-setup")),
+        "cpu_governor": (
+            Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor").read_text().strip()
+            if Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor").exists()
+            else "unknown"
+        ),
+    }
+
+
+def run_hw_audit() -> dict:
+    """Run orion-hw-test.sh and parse structured PASS/WARN/FAIL/INFO sections for the UI."""
+    script = OS_DIR / "tools" / "orion-hw-test.sh"
+    if not script.is_file():
+        script = Path("/usr/bin/orion-hw-test")
+    if not script.is_file():
+        return {"sections": [], "summary": "orion-hw-test not found"}
+    proc = subprocess.run(["bash", str(script)], capture_output=True, text=True, timeout=20)
+    sections = []
+    cur = None
+    summary = ""
+    for line in proc.stdout.splitlines():
+        s = line.strip()
+        if re.match(r"^\[\d+/\d+\]\s+", s):
+            cur = {"title": s, "items": []}
+            sections.append(cur)
+        elif cur is not None and s.startswith(("[PASS]", "[WARN]", "[FAIL]", "[INFO]")):
+            lvl = s[1:5].lower()
+            cur["items"].append({"level": lvl, "text": s[6:].strip()})
+        elif s.startswith("Summary:"):
+            summary = s
+    return {"sections": sections, "summary": summary, "exit_code": proc.returncode}
+
+
+def get_displays_status() -> dict:
+    """Detect connected displays (Wayland wlr-randr, X11 xrandr, or DRM sysfs)."""
+    displays = []
+    if shutil.which("wlr-randr") and os.environ.get("WAYLAND_DISPLAY"):
+        proc = subprocess.run(["wlr-randr", "--json"], capture_output=True, text=True)
+        if proc.returncode == 0 and proc.stdout.strip():
+            try:
+                for out in json.loads(proc.stdout):
+                    cur = next((m for m in out.get("modes", []) if m.get("current")), {})
+                    displays.append({
+                        "name": out.get("name", ""),
+                        "enabled": bool(out.get("enabled", True)),
+                        "width": cur.get("width", 0),
+                        "height": cur.get("height", 0),
+                        "refresh": round(cur.get("refresh", 0), 1),
+                    })
+            except json.JSONDecodeError:
+                pass
+    if not displays and shutil.which("xrandr") and os.environ.get("DISPLAY"):
+        proc = subprocess.run(["xrandr", "--query"], capture_output=True, text=True)
+        if proc.returncode == 0:
+            for line in proc.stdout.splitlines():
+                if " connected" in line:
+                    parts = line.split()
+                    name = parts[0]
+                    m = re.search(r"(\d+)x(\d+)\+\d+\+\d+", line)
+                    w, h = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+                    displays.append({"name": name, "enabled": w > 0, "width": w, "height": h, "refresh": 0})
+    if not displays and Path("/sys/class/drm").is_dir():
+        for conn in sorted(Path("/sys/class/drm").glob("card*-*")):
+            st_file = conn / "status"
+            if not st_file.exists():
+                continue
+            try:
+                if st_file.read_text().strip() == "connected":
+                    cname = conn.name.split("-", 1)[1]
+                    displays.append({"name": cname, "enabled": True, "width": 0, "height": 0, "refresh": 0})
+            except OSError:
+                continue
+    return {
+        "displays": displays,
+        "multi_monitor": len(displays) > 1,
+        "backend": "wlr-randr" if shutil.which("wlr-randr") else ("xrandr" if shutil.which("xrandr") else "drm"),
+    }
+
+
+def scan_wifi_aps() -> list[dict]:
+    aps = []
+    if not shutil.which("nmcli"):
+        return aps
+    proc = subprocess.run(
+        ["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "auto"],
+        capture_output=True, text=True, timeout=10,
+    )
+    if proc.returncode != 0:
+        return aps
+    seen = set()
+    for line in proc.stdout.splitlines():
+        parts = line.split(":")
+        if len(parts) < 4:
+            continue
+        in_use = (parts[0].strip() == "*")
+        ssid = parts[1].strip()
+        if not ssid or ssid in seen:
+            continue
+        seen.add(ssid)
+        sig = int(parts[2]) if parts[2].isdigit() else 0
+        sec = parts[3].strip() or "Open"
+        aps.append({"ssid": ssid, "signal": sig, "security": sec, "in_use": in_use})
+    aps.sort(key=lambda x: (not x["in_use"], -x["signal"]))
+    return aps[:15]
+
+
+def scan_bt_devices(rescan: bool = False) -> list[dict]:
+    if not shutil.which("bluetoothctl"):
+        return []
+    if rescan:
+        subprocess.run(["bluetoothctl", "--timeout", "3", "scan", "on"], capture_output=True, timeout=6)
+    conn_macs = set()
+    p_conn = subprocess.run(["bluetoothctl", "devices", "Connected"], capture_output=True, text=True, timeout=4)
+    if p_conn.returncode == 0:
+        for line in p_conn.stdout.splitlines():
+            parts = line.split(" ", 2)
+            if len(parts) >= 2 and parts[0] == "Device":
+                conn_macs.add(parts[1])
+    devs = []
+    p_all = subprocess.run(["bluetoothctl", "devices"], capture_output=True, text=True, timeout=4)
+    if p_all.returncode == 0:
+        for line in p_all.stdout.splitlines():
+            parts = line.split(" ", 2)
+            if len(parts) >= 3 and parts[0] == "Device":
+                mac, name = parts[1], parts[2].strip()
+                devs.append({"mac": mac, "name": name, "connected": mac in conn_macs})
+    devs.sort(key=lambda x: (not x["connected"], x["name"].lower()))
+    return devs[:15]
+
+
+def get_connectivity_status() -> dict:
+    """Query live Ethernet, Wi-Fi, Bluetooth, Audio & Multimedia status (zero telemetry)."""
+    interfaces = []
+    if shutil.which("nmcli"):
+        proc = subprocess.run(
+            ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev"],
+            capture_output=True, text=True,
+        )
+        if proc.returncode == 0:
+            for line in proc.stdout.splitlines():
+                parts = line.split(":")
+                if len(parts) >= 4 and parts[1] in ("ethernet", "wifi"):
+                    interfaces.append({
+                        "device": parts[0], "type": parts[1],
+                        "state": parts[2], "connection": parts[3] or "-",
+                    })
+    if not interfaces and Path("/sys/class/net").is_dir():
+        for iface in sorted(Path("/sys/class/net").iterdir()):
+            if iface.name == "lo":
+                continue
+            state = "unknown"
+            try:
+                state = (iface / "operstate").read_text().strip()
+            except OSError:
+                pass
+            itype = "wifi" if (iface / "wireless").exists() else "ethernet"
+            interfaces.append({"device": iface.name, "type": itype, "state": state, "connection": "-"})
+
+    bt_powered = False
+    if shutil.which("bluetoothctl"):
+        proc = subprocess.run(["bluetoothctl", "show"], capture_output=True, text=True)
+        if proc.returncode == 0 and "Powered: yes" in proc.stdout:
+            bt_powered = True
+
+    volume_pct = 100
+    muted = False
+    if shutil.which("wpctl"):
+        proc = subprocess.run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], capture_output=True, text=True)
+        m = re.search(r"Volume:\s*([0-9.]+)", proc.stdout)
+        if m:
+            volume_pct = min(150, max(0, int(round(float(m.group(1)) * 100))))
+        muted = "[MUTED]" in proc.stdout
+    elif shutil.which("pactl"):
+        proc = subprocess.run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"], capture_output=True, text=True)
+        m = re.search(r"(\d+)%", proc.stdout)
+        if m:
+            volume_pct = int(m.group(1))
+
+    return {
+        "interfaces": interfaces,
+        "bluetooth": {"available": bool(shutil.which("bluetoothctl")), "powered": bt_powered},
+        "audio": {
+            "pipewire": bool(shutil.which("pipewire")),
+            "volume": volume_pct,
+            "muted": muted,
+        },
+        "multimedia": {
+            "ffmpeg": bool(shutil.which("ffmpeg")),
+            "mpv": bool(shutil.which("mpv")),
+            "gstreamer": bool(shutil.which("gst-launch-1.0")),
+        },
+    }
 
 
 def detect_system_info() -> dict:
@@ -99,6 +379,7 @@ def detect_system_info() -> dict:
         "kernel": platform.release(),
         "arch": platform.machine(),
         "hostname": platform.node(),
+        "gpu": detect_gpus(),
         "runtimes": runtimes,
         "partitions": partitions[:12],
     }
@@ -162,7 +443,9 @@ def add_local_game(db: dict, path_str: str, name: str | None, trust: str,
     fmt, backend = inspect_binary(abs_path)
     gid = make_game_id(source, abs_path)
     save_dir = str(DEFAULT_SAVES / gid)
-    effective_net = False if trust == "untrusted" else bool(allow_net)
+    sha256_hex = compute_sha256(abs_path) if Path(abs_path).is_file() else ""
+    sig_ok, sig_status = verify_binary_signature(abs_path, fmt)
+    effective_net = False if trust in ("untrusted", "consented-quarantine") else bool(allow_net)
 
     entry = {
         "id": gid,
@@ -171,10 +454,14 @@ def add_local_game(db: dict, path_str: str, name: str | None, trust: str,
         "path": abs_path,
         "format": fmt,
         "backend": backend,
+        "sha256": sha256_hex,
+        "signature": {"verified": sig_ok, "status": sig_status},
+        "consent": None,
         "permissions": {
             "trust": trust,
             "allow_net": effective_net,
             "save_dir": save_dir,
+            "workspace": "",
             "retro_core": "",
         },
     }
@@ -223,10 +510,15 @@ def build_launch_cmd(entry: dict, dry_run: bool = False) -> list[str]:
     cmd = [find_runner()]
     if dry_run:
         cmd.append("--dry-run")
-    cmd.extend(["--save-dir", perms["save_dir"]])
+    if perms.get("workspace"):
+        cmd.extend(["--workspace", perms["workspace"]])
+    else:
+        cmd.extend(["--save-dir", perms["save_dir"]])
     cmd.extend(["--trust", perms["trust"]])
-    if perms.get("allow_net") and perms["trust"] != "untrusted":
+    if perms.get("allow_net") and perms["trust"] not in ("untrusted", "consented-quarantine"):
         cmd.append("--allow-net")
+    if perms.get("runtime"):
+        cmd.extend(["--runtime", perms["runtime"]])
     if perms.get("retro_core"):
         cmd.extend(["--core", perms["retro_core"]])
     cmd.append(entry["path"])
@@ -361,6 +653,7 @@ HUB_HTML = r"""<!doctype html>
   }
   .official { color: var(--ok); background: rgba(74, 222, 128, 0.14); border-color: rgba(74, 222, 128, 0.3); }
   .drm-free { color: var(--accent); background: rgba(96, 165, 250, 0.14); border-color: rgba(96, 165, 250, 0.3); }
+  .consented-quarantine { color: var(--warn); background: rgba(251, 191, 36, 0.16); border-color: rgba(251, 191, 36, 0.38); }
   .untrusted { color: var(--danger); background: rgba(248, 113, 113, 0.16); border-color: rgba(248, 113, 113, 0.35); }
   .warn-box {
     background: rgba(239, 68, 68, 0.16);
@@ -465,6 +758,37 @@ HUB_HTML = r"""<!doctype html>
   .oobe-check { display: flex; align-items: center; justify-content: space-between; padding: 9px 12px; border-radius: 12px; background: rgba(255,255,255,0.06); margin: 7px 0; font-size: 13px; }
   .oobe-actions { display: flex; justify-content: space-between; margin-top: 22px; }
 
+  /* macOS-style Top-Right Control Center Popover */
+  .cc-backdrop {
+    position: fixed; inset: 0; z-index: 55;
+    background: transparent;
+    display: none;
+    align-items: flex-start;
+    justify-content: flex-end;
+    padding: 46px 14px 14px;
+  }
+  .cc-backdrop.open { display: flex; }
+  .cc-panel {
+    width: 390px;
+    max-width: calc(100vw - 28px);
+    max-height: calc(100vh - 64px);
+    background: rgba(18, 24, 38, 0.72);
+    backdrop-filter: blur(36px) saturate(210%);
+    -webkit-backdrop-filter: blur(36px) saturate(210%);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-top-color: rgba(255, 255, 255, 0.38);
+    border-radius: 20px;
+    padding: 18px 20px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+    display: flex;
+    flex-direction: column;
+    animation: ccDrop 0.14s ease-out;
+  }
+  @keyframes ccDrop {
+    from { opacity: 0; transform: translateY(-8px) scale(0.98); }
+    to   { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
   #toast {
     position: fixed;
     top: 50px;
@@ -491,6 +815,7 @@ HUB_HTML = r"""<!doctype html>
     <span class="pill">Zero Telemetry</span>
   </div>
   <div class="menubar-right">
+    <span class="pill" style="cursor:pointer" id="cc-pill" onclick="openControlCenter()">Network &bull; BT &bull; Audio</span>
     <span class="pill" id="pad-status">Keyboard / Gamepad</span>
     <span id="clock">--:--</span>
   </div>
@@ -516,6 +841,7 @@ HUB_HTML = r"""<!doctype html>
     <div class="dock-item" data-filter="ps" onclick="setFilter('ps','PS3 / PS4 (.pkg)',this)">PS3/PS4</div>
     <div class="dock-item" data-filter="retro" onclick="setFilter('retro','Retro & Homebrew',this)">Retro</div>
     <div class="dock-item" data-filter="steam" onclick="setFilter('steam','Steam Library',this)">Steam</div>
+    <div class="dock-item" onclick="openHwModal()">Hardware</div>
     <div class="dock-item" onclick="openSetup(1)">Setup</div>
   </div>
 </div>
@@ -560,8 +886,10 @@ HUB_HTML = r"""<!doctype html>
     </div>
 
     <div class="oobe-pane" id="pane-4">
-      <h2 style="margin:0 0 6px">Gaming Runtimes &amp; Packages</h2>
-      <p style="margin:0 0 10px;color:var(--muted);font-size:13px">Select binary formats enabled in your ORION universal runner:</p>
+      <h2 style="margin:0 0 6px">GPU Drivers, Anti-Lag &amp; Runtimes</h2>
+      <p style="margin:0 0 10px;color:var(--muted);font-size:13px">Auto-detected GPU hardware, performance mode, and game binary formats:</p>
+      <div id="s-gpu-box" style="margin-bottom:10px"></div>
+      <label class="oobe-check"><span><input type="checkbox" id="s-perf" checked> Enable Anti-Lag Performance Mode (CPU Performance + Background Cap)</span><span class="badge official">Recommended</span></label>
       <div id="s-runtimes"></div>
     </div>
 
@@ -579,15 +907,19 @@ HUB_HTML = r"""<!doctype html>
   </div>
 </div>
 
-<!-- Launch Confirmation Glass Popup Modal -->
+<!-- Launch Confirmation / Quarantine Consent Glass Popup Modal -->
 <div id="confirm-modal" class="oobe-backdrop">
-  <div class="oobe-window" style="max-width:480px">
+  <div class="oobe-window" style="max-width:520px">
     <h2 id="cm-title" style="margin:0 0 6px">Launch Game?</h2>
     <p id="cm-meta" style="margin:0 0 12px;color:var(--muted);font-size:13px"></p>
     <div id="cm-badges" style="margin-bottom:12px"></div>
+    <div id="cm-hash" style="font-family:monospace;font-size:11px;color:var(--muted);word-break:break-all;margin-bottom:10px"></div>
     <div id="cm-warn" class="warn-box" style="display:none">
-      SECURITY WARNING: This binary is marked UNTRUSTED. It will run in a restricted sandbox with host $HOME blocked and network forced OFF. Do you still want to run it?
+      UNVERIFIED SOURCE: Proceeding will pin this binary's SHA-256 hash and create a dedicated isolated Quarantine Workspace (fake $HOME, read-only OS, network forced OFF). Your real system and personal files cannot be modified.
     </div>
+    <label id="cm-consent-row" class="oobe-check" style="display:none;margin-top:10px">
+      <span><input type="checkbox" id="cm-consent-chk"> I consent — create isolated Quarantine Workspace &amp; proceed</span>
+    </label>
     <div class="oobe-actions">
       <button class="sec" onclick="closeConfirm()">Cancel</button>
       <button id="cm-run" onclick="confirmLaunch()">Run Game</button>
@@ -595,12 +927,85 @@ HUB_HTML = r"""<!doctype html>
   </div>
 </div>
 
+<!-- macOS-style Top-Right Control Center Popover (Network, Wi-Fi, Bluetooth & Audio) -->
+<div id="cc-modal" class="cc-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+  <div class="cc-panel">
+    <h3 style="margin:0 0 10px;font-size:15px;letter-spacing:0.02em">ORION Control Center</h3>
+    <div style="overflow-y:auto;flex:1;padding-right:4px">
+      <div id="cc-net" style="margin-bottom:8px"></div>
+      <div id="cc-wifi-list" style="display:none;margin-bottom:10px"></div>
+      <div id="cc-disp" style="margin-bottom:8px"></div>
+      <div class="oobe-check" style="cursor:pointer" onclick="loadBtDevices(true)">
+        <span><strong>Bluetooth</strong> (Click to scan nearby controllers &amp; audio)</span>
+        <div style="display:flex;gap:6px">
+          <button class="sec" onclick="event.stopPropagation();loadBtDevices(true)">Scan</button>
+          <button class="sec" id="cc-bt-btn" onclick="event.stopPropagation();toggleBT()">Toggle</button>
+        </div>
+      </div>
+      <div id="cc-bt-list" style="display:none;margin-bottom:10px"></div>
+      <div class="oobe-check">
+        <span><strong>Audio Volume</strong> (<span id="cc-vol-lbl">100%</span>)</span>
+        <input type="range" id="cc-vol" min="0" max="100" value="100" onchange="setVolume(this.value)" style="width:160px">
+      </div>
+      <div class="oobe-field"><label>Connect Wi-Fi (SSID / Password)</label>
+        <div style="display:flex;gap:8px">
+          <input id="cc-ssid" placeholder="Wi-Fi SSID">
+          <input id="cc-pass" type="password" placeholder="Password">
+          <button onclick="connectWifi()">Join</button>
+        </div>
+      </div>
+      <div id="cc-mm" style="font-size:12px;color:var(--muted);margin-top:8px"></div>
+    </div>
+    <div class="oobe-actions" style="margin-top:12px">
+      <span></span>
+      <button class="sec" onclick="document.getElementById('cc-modal').classList.remove('open')">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- macOS-style Hardware & Diagnostics Modal -->
+<div id="hw-modal" class="oobe-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+  <div class="oobe-window" style="max-width:760px;max-height:86vh;display:flex;flex-direction:column">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+      <div>
+        <h2 style="margin:0">ORION Hardware &amp; System Diagnostics</h2>
+        <div id="hw-summary" style="font-size:12px;color:var(--muted);margin-top:3px">Click Run Full Check to test storage, network, Bluetooth, GPU, audio, controllers &amp; sandbox.</div>
+      </div>
+      <button onclick="runHwCheck()">Re-Run Check</button>
+    </div>
+    <div class="oobe-check" style="margin-bottom:10px">
+      <input id="hw-clip" value="Test Copy / Cut / Paste / Undo (Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z)" style="flex:1;background:transparent;border:0;color:var(--text);outline:none;font-size:12px">
+      <button class="sec" onclick="navigator.clipboard?.writeText(document.getElementById('hw-clip').value).then(()=>toast('Copied to clipboard!'))">Copy</button>
+    </div>
+    <div id="hw-body" style="overflow-y:auto;flex:1;padding-right:4px"></div>
+    <div class="oobe-actions" style="margin-top:14px">
+      <span></span>
+      <button class="sec" onclick="document.getElementById('hw-modal').classList.remove('open')">Close</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast"></div>
 <script>
+const ORION_TOKEN = "__ORION_CSRF_TOKEN__";
 let allGames = [];
 let runningIds = new Set();
 let filterMode = 'all';
 let selected = 0;
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+
+function apiPost(url, payload) {
+  return fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Orion-Token': ORION_TOKEN },
+    body: JSON.stringify(payload),
+  });
+}
 
 function updateClock() {
   const d = new Date();
@@ -659,62 +1064,209 @@ function render() {
   if (selected >= games.length) selected = 0;
   grid.innerHTML = games.map((g, i) => {
     const isRun = runningIds.has(g.id);
+    const gid = esc(g.id);
+    const trust = esc(g.permissions.trust);
     return `
     <div class="card ${i === selected ? 'selected' : ''}" onclick="selected=${i};render()">
-      <div class="title">${g.name}</div>
-      <div class="meta">${g.format} &bull; ${g.backend} &bull; ${g.source}</div>
+      <div class="title">${esc(g.name)}</div>
+      <div class="meta">${esc(g.format)} &bull; ${esc(g.backend)} &bull; ${esc(g.source)}</div>
       <div>
         ${isRun ? '<span class="badge official">Running</span>' : ''}
-        <span class="badge ${g.permissions.trust}">${g.permissions.trust}</span>
+        <span class="badge ${trust}">${trust}</span>
         <span class="badge">net: ${g.permissions.allow_net ? 'ON' : 'OFF'}</span>
       </div>
       ${g.permissions.trust === 'untrusted' ? '<div class="warn-box">UNTRUSTED binary: restricted sandbox, network forced OFF.</div>' : ''}
       <div class="row">
         ${isRun
-          ? `<button class="stop" onclick="event.stopPropagation();stopGame('${g.id}')">Stop</button>`
-          : `<button onclick="event.stopPropagation();promptLaunch('${g.id}')">Play</button>`}
-        <button class="sec" onclick="event.stopPropagation();toggleNet('${g.id}', ${!g.permissions.allow_net})">Net ${g.permissions.allow_net ? 'Off' : 'On'}</button>
+          ? `<button class="stop" onclick="event.stopPropagation();stopGame('${gid}')">Stop</button>`
+          : `<button onclick="event.stopPropagation();promptLaunch('${gid}')">Play</button>`}
+        ${g.permissions.workspace
+          ? `<button class="sec" onclick="event.stopPropagation();wipeWS('${gid}')">Wipe WS</button>`
+          : `<button class="sec" onclick="event.stopPropagation();toggleNet('${gid}', ${!g.permissions.allow_net})">Net ${g.permissions.allow_net ? 'Off' : 'On'}</button>`}
       </div>
     </div>`;
   }).join('');
 }
 
 async function toggleNet(id, allowNet) {
-  await fetch('/api/perms', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({id, allow_net: allowNet})
-  });
+  await apiPost('/api/perms', {id, allow_net: allowNet});
   await loadGames();
   toast('Updated sandbox network permission.');
 }
 
 let pendingLaunchId = null;
+let pendingNeedsConsent = false;
 
 function promptLaunch(id) {
   const g = allGames.find(x => x.id === id);
   if (!g) return;
   pendingLaunchId = id;
-  document.getElementById('cm-title').textContent = `Run "${g.name}"?`;
+  pendingNeedsConsent = (g.permissions.trust === 'untrusted');
+  document.getElementById('cm-title').textContent = pendingNeedsConsent
+    ? `Unverified Binary: "${g.name}"` : `Run "${g.name}"?`;
   document.getElementById('cm-meta').textContent = `${g.format} • ${g.backend} • source: ${g.source}`;
   document.getElementById('cm-badges').innerHTML =
-    `<span class="badge ${g.permissions.trust}">${g.permissions.trust}</span>` +
+    `<span class="badge ${esc(g.permissions.trust)}">${esc(g.permissions.trust)}</span>` +
     `<span class="badge">net: ${g.permissions.allow_net ? 'ON' : 'OFF'}</span>` +
     `<span class="badge">Landlock + seccomp</span>`;
-  const isUntrusted = g.permissions.trust === 'untrusted';
-  document.getElementById('cm-warn').style.display = isUntrusted ? 'block' : 'none';
-  document.getElementById('cm-run').textContent = isUntrusted ? 'Run Anyway (Sandboxed)' : 'Run Game';
+  document.getElementById('cm-hash').textContent = g.sha256 ? `SHA-256: ${g.sha256}` : '';
+  document.getElementById('cm-warn').style.display = pendingNeedsConsent ? 'block' : 'none';
+  document.getElementById('cm-consent-row').style.display = pendingNeedsConsent ? 'flex' : 'none';
+  document.getElementById('cm-consent-chk').checked = false;
+  document.getElementById('cm-run').textContent = pendingNeedsConsent
+    ? 'Proceed & Create Workspace' : 'Run Game';
   document.getElementById('confirm-modal').classList.add('open');
 }
 
 function closeConfirm() {
   pendingLaunchId = null;
+  pendingNeedsConsent = false;
   document.getElementById('confirm-modal').classList.remove('open');
 }
 
 async function confirmLaunch() {
   const id = pendingLaunchId;
+  if (!id) return;
+  if (pendingNeedsConsent) {
+    if (!document.getElementById('cm-consent-chk').checked) {
+      toast('Please check the consent box to create an isolated Quarantine Workspace.');
+      return;
+    }
+    const cRes = await apiPost('/api/consent', {id});
+    const cOut = await cRes.json();
+    if (!cRes.ok) { toast(cOut.error || 'Consent failed'); return; }
+    await loadGames();
+  }
   closeConfirm();
-  if (id) await launch(id);
+  await launch(id);
+}
+
+async function wipeWS(id) {
+  const res = await apiPost('/api/workspace/wipe', {id});
+  const out = await res.json();
+  toast(out.message || 'Workspace wiped clean.');
+}
+
+let btPowered = false;
+async function openControlCenter() {
+  document.getElementById('cc-modal').classList.add('open');
+  const [st, disp] = await Promise.all([
+    fetch('/api/connectivity').then(r => r.json()),
+    fetch('/api/displays').then(r => r.json()),
+  ]);
+  const netEl = document.getElementById('cc-net');
+  netEl.innerHTML = (st.interfaces || []).map(n => {
+    const isWifi = n.type === 'wifi';
+    return `<div class="oobe-check" ${isWifi ? 'style="cursor:pointer" onclick="loadWifiAps()"' : ''}>
+      <span><strong>${esc(n.type.toUpperCase())}</strong> (${esc(n.device)}) &bull; ${esc(n.connection)}${isWifi ? ' <small style="color:var(--muted)">(tap to scan)</small>' : ''}</span>
+      <span class="badge ${n.state==='connected'||n.state==='up'?'official':''}">${esc(n.state)}</span>
+    </div>`;
+  }).join('') || '<div class="oobe-check"><span>No network interfaces detected</span></div>';
+  const dispEl = document.getElementById('cc-disp');
+  const dlist = disp.displays || [];
+  dispEl.innerHTML = dlist.map(d =>
+    `<div class="oobe-check"><span><strong>Display ${esc(d.name)}</strong> ${d.width?`${d.width}x${d.height}`:'connected'}${d.refresh?` @ ${d.refresh}Hz`:''}</span><span class="badge ${d.enabled?'official':''}">${d.enabled?'Active':'Off'}</span></div>`
+  ).join('') + (dlist.length > 1
+    ? `<div style="display:flex;gap:8px;margin-top:6px"><button class="sec" onclick="setDisplayLayout('extend')">Extend</button><button class="sec" onclick="setDisplayLayout('mirror')">Mirror</button><button class="sec" onclick="setDisplayLayout('external')">External Only</button></div>`
+    : '');
+  btPowered = !!(st.bluetooth && st.bluetooth.powered);
+  document.getElementById('cc-bt-btn').textContent = btPowered ? 'Turn Off' : 'Turn On';
+  const vol = (st.audio && st.audio.volume != null) ? st.audio.volume : 100;
+  document.getElementById('cc-vol').value = Math.min(100, vol);
+  document.getElementById('cc-vol-lbl').textContent = vol + '%';
+  const mm = st.multimedia || {};
+  document.getElementById('cc-mm').textContent =
+    `Multimedia: PipeWire=${st.audio?.pipewire?'OK':'no'} • FFmpeg=${mm.ffmpeg?'OK':'no'} • MPV=${mm.mpv?'OK':'no'}`;
+}
+
+async function loadWifiAps() {
+  const box = document.getElementById('cc-wifi-list');
+  box.style.display = 'block';
+  box.innerHTML = '<div class="oobe-check" style="font-size:12px;color:var(--muted)">Scanning nearby Wi-Fi access points...</div>';
+  const data = await fetch('/api/connectivity/wifi/scan').then(r => r.json());
+  const aps = data.aps || [];
+  box.innerHTML = aps.map(a => `
+    <div class="oobe-check" style="padding:6px 10px;font-size:12px;cursor:pointer" onclick="selectWifi('${esc(a.ssid)}')">
+      <span>${a.in_use ? '✓ ' : ''}<strong>${esc(a.ssid)}</strong> &bull; ${esc(a.security)}</span>
+      <span class="badge ${a.in_use?'official':''}">${a.signal}%</span>
+    </div>
+  `).join('') || '<div class="oobe-check" style="font-size:12px;color:var(--muted)">No nearby Wi-Fi networks found.</div>';
+}
+
+function selectWifi(ssid) {
+  document.getElementById('cc-ssid').value = ssid;
+  document.getElementById('cc-pass').focus();
+  toast('Selected ' + ssid + ' — enter password and click Join.');
+}
+
+async function loadBtDevices(rescan) {
+  const box = document.getElementById('cc-bt-list');
+  box.style.display = 'block';
+  box.innerHTML = '<div class="oobe-check" style="font-size:12px;color:var(--muted)">Scanning nearby Bluetooth devices (3s)...</div>';
+  const data = await fetch('/api/connectivity/bluetooth/scan' + (rescan ? '?rescan=1' : '')).then(r => r.json());
+  const devs = data.devices || [];
+  box.innerHTML = devs.map(d => `
+    <div class="oobe-check" style="padding:6px 10px;font-size:12px">
+      <span><strong>${esc(d.name)}</strong> <small style="color:var(--muted)">${esc(d.mac)}</small></span>
+      <button class="sec" onclick="btAction('${esc(d.mac)}','${d.connected?'disconnect':'connect'}')">${d.connected?'Disconnect':'Connect'}</button>
+    </div>
+  `).join('') || '<div class="oobe-check" style="font-size:12px;color:var(--muted)">No Bluetooth devices found. Put device in pairing mode and tap Scan.</div>';
+}
+
+async function btAction(mac, action) {
+  const res = await apiPost('/api/connectivity/bluetooth/device', {mac, action});
+  const out = await res.json();
+  toast(out.message || out.error || 'Done');
+  await loadBtDevices(false);
+}
+
+async function toggleBT() {
+  await apiPost('/api/connectivity/bluetooth', {power: btPowered ? 'off' : 'on'});
+  await openControlCenter();
+  toast('Bluetooth updated.');
+}
+
+async function setVolume(level) {
+  document.getElementById('cc-vol-lbl').textContent = level + '%';
+  await apiPost('/api/connectivity/volume', {level: Number(level)});
+}
+
+async function setDisplayLayout(layout) {
+  const res = await apiPost('/api/displays/apply', {layout});
+  const out = await res.json();
+  toast(out.message || out.error || 'Display layout updated');
+  await openControlCenter();
+}
+
+async function openHwModal() {
+  document.getElementById('hw-modal').classList.add('open');
+  await runHwCheck();
+}
+
+async function runHwCheck() {
+  document.getElementById('hw-summary').textContent = 'Running live hardware, connectivity, audio, GPU & sandbox checks...';
+  document.getElementById('hw-body').innerHTML = '';
+  const data = await fetch('/api/hw-test').then(r => r.json());
+  document.getElementById('hw-summary').textContent = data.summary || 'Complete';
+  document.getElementById('hw-body').innerHTML = (data.sections || []).map(sec => `
+    <div style="margin-bottom:12px">
+      <div style="font-weight:700;font-size:13px;color:var(--accent);margin-bottom:6px">${esc(sec.title)}</div>
+      ${sec.items.map(it => {
+        const cls = it.level === 'pass' ? 'official' : (it.level === 'fail' ? 'untrusted' : (it.level === 'warn' ? 'consented-quarantine' : ''));
+        return `<div class="oobe-check" style="padding:6px 10px;font-size:12px"><span>${esc(it.text)}</span><span class="badge ${cls}">${esc(it.level.toUpperCase())}</span></div>`;
+      }).join('')}
+    </div>
+  `).join('');
+}
+
+async function connectWifi() {
+  const ssid = document.getElementById('cc-ssid').value.trim();
+  const password = document.getElementById('cc-pass').value;
+  if (!ssid) return;
+  const res = await apiPost('/api/connectivity/wifi', {ssid, password});
+  const out = await res.json();
+  toast(out.message || out.error || 'Wi-Fi request sent');
+  await openControlCenter();
 }
 
 async function refreshRunning() {
@@ -731,20 +1283,14 @@ async function refreshRunning() {
 setInterval(refreshRunning, 2000);
 
 async function stopGame(id) {
-  const res = await fetch('/api/stop', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({id})
-  });
+  const res = await apiPost('/api/stop', {id});
   const out = await res.json();
   await refreshRunning();
   toast(out.message || 'Stopped');
 }
 
 async function launch(id) {
-  const res = await fetch('/api/launch', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({id})
-  });
+  const res = await apiPost('/api/launch', {id});
   const out = await res.json();
   await refreshRunning();
   toast(out.message || 'Launched');
@@ -806,8 +1352,17 @@ async function initSetup() {
   }
   const tbody = document.getElementById('s-parts');
   tbody.innerHTML = (info.partitions || []).map(p =>
-    `<tr><td>${p.name}</td><td>${p.size}</td><td>${p.fstype}</td><td>${p.label}</td><td>${p.mount}</td></tr>`
+    `<tr><td>${esc(p.name)}</td><td>${esc(p.size)}</td><td>${esc(p.fstype)}</td><td>${esc(p.label)}</td><td>${esc(p.mount)}</td></tr>`
   ).join('') || '<tr><td colspan="5">No block partitions reported</td></tr>';
+
+  const gpu = info.gpu || {};
+  const gpuBox = document.getElementById('s-gpu-box');
+  const vList = (gpu.vendors || []).join(' + ').toUpperCase() || 'GENERIC';
+  if (gpu.has_nvidia && !gpu.nvidia_driver_ready) {
+    gpuBox.innerHTML = `<label class="oobe-check" style="border:1px solid rgba(251,191,36,0.45)"><span><input type="checkbox" id="s-nvdriver" checked> Detected ${vList} — Install NVIDIA Vulkan Driver + DXVK</span><span class="badge" style="color:var(--warn)">Driver Needed</span></label>`;
+  } else {
+    gpuBox.innerHTML = `<div class="oobe-check"><span>Detected GPU: <strong>${vList}</strong> &bull; CPU: ${gpu.cpu_governor || 'auto'}</span><span class="badge official">${gpu.dxvk_ready ? 'Vulkan + DXVK Ready' : 'Hardware Ready'}</span></div>`;
+  }
 
   const rtBox = document.getElementById('s-runtimes');
   rtBox.innerHTML = RUNTIME_LABELS.map(([id, label]) => {
@@ -841,18 +1396,17 @@ async function stepSetup(delta) {
   if (setupStep + delta < 1) return;
   if (setupStep + delta > 5) {
     const runtimes = Array.from(document.querySelectorAll('#s-runtimes input:checked')).map(x => x.value);
-    const res = await fetch('/api/setup/complete', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
-        username: document.getElementById('s-user').value,
-        hostname: document.getElementById('s-host').value,
-        games_dir: document.getElementById('s-games').value,
-        saves_dir: document.getElementById('s-saves').value,
-        glass_style: document.getElementById('s-glass').value,
-        accent: document.getElementById('s-accent').value,
-        runtimes,
-        scan_dir: document.getElementById('s-scan').value,
-      })
+    const res = await apiPost('/api/setup/complete', {
+      username: document.getElementById('s-user').value,
+      hostname: document.getElementById('s-host').value,
+      games_dir: document.getElementById('s-games').value,
+      saves_dir: document.getElementById('s-saves').value,
+      glass_style: document.getElementById('s-glass').value,
+      accent: document.getElementById('s-accent').value,
+      performance_mode: document.getElementById('s-perf')?.checked ?? true,
+      install_nvidia_driver: document.getElementById('s-nvdriver')?.checked ?? false,
+      runtimes,
+      scan_dir: document.getElementById('s-scan').value,
     });
     const out = await res.json();
     document.getElementById('oobe').classList.remove('open');
@@ -874,6 +1428,8 @@ initSetup();
 
 def serve_ui(db_path: Path, host: str, port: int) -> None:
     running_procs: dict[str, subprocess.Popen] = {}
+    csrf_token = secrets.token_hex(32)
+    allowed_origins = {f"http://{host}:{port}", f"http://localhost:{port}", f"http://127.0.0.1:{port}"}
 
     def prune_running() -> list[str]:
         dead = [gid for gid, p in running_procs.items() if p.poll() is not None]
@@ -896,7 +1452,7 @@ def serve_ui(db_path: Path, host: str, port: int) -> None:
         def do_GET(self) -> None:
             path = urllib.parse.urlparse(self.path).path
             if path == "/" or path == "/index.html":
-                raw = HUB_HTML.encode("utf-8")
+                raw = HUB_HTML.replace("__ORION_CSRF_TOKEN__", csrf_token).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(raw)))
@@ -910,17 +1466,39 @@ def serve_ui(db_path: Path, host: str, port: int) -> None:
                 self._send_json(load_setup(db_path))
             elif path == "/api/system-info":
                 self._send_json(detect_system_info())
+            elif path == "/api/connectivity":
+                self._send_json(get_connectivity_status())
+            elif path == "/api/connectivity/wifi/scan":
+                self._send_json({"aps": scan_wifi_aps()})
+            elif path == "/api/connectivity/bluetooth/scan":
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                rescan = qs.get("rescan", ["0"])[0] == "1"
+                self._send_json({"devices": scan_bt_devices(rescan=rescan)})
+            elif path == "/api/displays":
+                self._send_json(get_displays_status())
+            elif path == "/api/hw-test":
+                self._send_json(run_hw_audit())
             else:
                 self._send_json({"error": "not found"}, 404)
 
         def do_POST(self) -> None:
+            origin = self.headers.get("Origin")
+            if origin and origin not in allowed_origins:
+                self._send_json({"error": "forbidden origin"}, 403)
+                return
+            token = self.headers.get("X-Orion-Token", "")
+            if not secrets.compare_digest(token, csrf_token):
+                self._send_json({"error": "invalid CSRF token"}, 403)
+                return
+
             length = int(self.headers.get("Content-Length", "0"))
             body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
             path = urllib.parse.urlparse(self.path).path
 
             if path == "/api/setup/complete":
                 cfg = load_setup(db_path)
-                for k in ("username", "hostname", "games_dir", "saves_dir", "glass_style", "accent", "runtimes"):
+                for k in ("username", "hostname", "games_dir", "saves_dir", "glass_style",
+                          "accent", "runtimes", "performance_mode", "install_nvidia_driver"):
                     if k in body:
                         cfg[k] = body[k]
                 cfg["completed"] = True
@@ -940,6 +1518,81 @@ def serve_ui(db_path: Path, host: str, port: int) -> None:
                 self._send_json({"ok": True, "setup": cfg, "scanned": scanned})
                 return
 
+            if path == "/api/connectivity/bluetooth":
+                power = "on" if body.get("power") == "on" else "off"
+                if shutil.which("bluetoothctl"):
+                    subprocess.run(["bluetoothctl", "power", power], capture_output=True)
+                self._send_json({"ok": True, "power": power})
+                return
+
+            if path == "/api/connectivity/bluetooth/device":
+                mac = str(body.get("mac", "")).strip()
+                action = "disconnect" if body.get("action") == "disconnect" else "connect"
+                if not re.match(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$", mac) or not shutil.which("bluetoothctl"):
+                    self._send_json({"error": "invalid MAC or bluetoothctl unavailable"}, 400)
+                    return
+                if action == "connect":
+                    subprocess.run(["bluetoothctl", "trust", mac], capture_output=True, timeout=4)
+                proc = subprocess.run(["bluetoothctl", action, mac], capture_output=True, text=True, timeout=10)
+                if proc.returncode == 0:
+                    self._send_json({"ok": True, "message": f"Bluetooth {action}ed {mac}"})
+                else:
+                    self._send_json({"error": proc.stderr.strip() or proc.stdout.strip() or f"{action} failed"}, 400)
+                return
+
+            if path == "/api/connectivity/volume":
+                if body.get("mute") == "toggle":
+                    if shutil.which("wpctl"):
+                        subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"], capture_output=True)
+                elif "level" in body:
+                    lvl = max(0, min(100, int(body["level"])))
+                    if shutil.which("wpctl"):
+                        subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{lvl}%"], capture_output=True)
+                    elif shutil.which("pactl"):
+                        subprocess.run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{lvl}%"], capture_output=True)
+                self._send_json({"ok": True})
+                return
+
+            if path == "/api/displays/apply":
+                layout = body.get("layout", "extend")
+                if layout not in ("extend", "mirror", "external", "internal"):
+                    self._send_json({"error": "invalid layout"}, 400)
+                    return
+                info = get_displays_status()
+                names = [d["name"] for d in info["displays"]]
+                if len(names) >= 2 and shutil.which("wlr-randr") and os.environ.get("WAYLAND_DISPLAY"):
+                    primary, secondary = names[0], names[1]
+                    if layout == "extend":
+                        subprocess.run(["wlr-randr", "--output", primary, "--on", "--pos", "0,0",
+                                        "--output", secondary, "--on", "--right-of", primary], capture_output=True)
+                    elif layout == "mirror":
+                        subprocess.run(["wlr-randr", "--output", primary, "--on", "--pos", "0,0",
+                                        "--output", secondary, "--on", "--pos", "0,0"], capture_output=True)
+                    elif layout == "external":
+                        subprocess.run(["wlr-randr", "--output", primary, "--off",
+                                        "--output", secondary, "--on", "--pos", "0,0"], capture_output=True)
+                    elif layout == "internal":
+                        subprocess.run(["wlr-randr", "--output", secondary, "--off",
+                                        "--output", primary, "--on", "--pos", "0,0"], capture_output=True)
+                self._send_json({"ok": True, "layout": layout, "message": f"Applied display layout: {layout}"})
+                return
+
+            if path == "/api/connectivity/wifi":
+                ssid = str(body.get("ssid", "")).strip()
+                pw = str(body.get("password", ""))
+                if not ssid or not shutil.which("nmcli"):
+                    self._send_json({"error": "nmcli unavailable or empty SSID"}, 400)
+                    return
+                cmd = ["nmcli", "dev", "wifi", "connect", ssid]
+                if pw:
+                    cmd.extend(["password", pw])
+                proc = subprocess.run(cmd, capture_output=True, text=True)
+                if proc.returncode == 0:
+                    self._send_json({"ok": True, "message": f"Connected to {ssid}"})
+                else:
+                    self._send_json({"error": proc.stderr.strip() or "Wi-Fi connect failed"}, 400)
+                return
+
             db = load_db(db_path)
             gid = body.get("id", "")
             entry = db["games"].get(gid)
@@ -947,16 +1600,56 @@ def serve_ui(db_path: Path, host: str, port: int) -> None:
                 self._send_json({"error": "game not found"}, 404)
                 return
 
-            if path == "/api/perms":
-                if "trust" in body and body["trust"] in ("official", "drm-free", "untrusted"):
+            if path == "/api/consent":
+                sha = compute_sha256(entry["path"]) if Path(entry["path"]).is_file() else ""
+                ws = provision_workspace(gid, entry["path"], sha)
+                entry["sha256"] = sha
+                entry["consent"] = {
+                    "sha256": sha,
+                    "workspace": str(ws),
+                    "consented_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                }
+                entry["permissions"]["trust"] = "consented-quarantine"
+                entry["permissions"]["allow_net"] = False
+                entry["permissions"]["workspace"] = str(ws)
+                save_db(db_path, db)
+                self._send_json({"ok": True, "workspace": str(ws), "sha256": sha, "game": entry})
+            elif path == "/api/workspace/wipe":
+                proc = running_procs.pop(gid, None)
+                if proc and proc.poll() is None:
+                    try:
+                        os.killpg(proc.pid, signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
+                ws_str = entry["permissions"].get("workspace")
+                if ws_str:
+                    wipe_workspace(Path(ws_str))
+                    self._send_json({"ok": True, "message": f"Wiped Quarantine Workspace for {entry['name']}"})
+                else:
+                    self._send_json({"error": "no workspace provisioned"}, 400)
+            elif path == "/api/perms":
+                if "trust" in body and body["trust"] in ("official", "drm-free", "consented-quarantine", "untrusted"):
                     entry["permissions"]["trust"] = body["trust"]
                 if "allow_net" in body:
                     entry["permissions"]["allow_net"] = (
-                        False if entry["permissions"]["trust"] == "untrusted" else bool(body["allow_net"])
+                        False if entry["permissions"]["trust"] in ("untrusted", "consented-quarantine")
+                        else bool(body["allow_net"])
                     )
                 save_db(db_path, db)
                 self._send_json({"ok": True, "game": entry})
             elif path == "/api/launch":
+                if entry["permissions"]["trust"] == "untrusted":
+                    self._send_json({"error": "consent_required", "message": "User consent required before launching unverified binary"}, 403)
+                    return
+                if entry["permissions"]["trust"] == "consented-quarantine":
+                    pinned = (entry.get("consent") or {}).get("sha256", "")
+                    current = compute_sha256(entry["path"]) if Path(entry["path"]).is_file() else ""
+                    if not pinned or current != pinned:
+                        entry["permissions"]["trust"] = "untrusted"
+                        entry["consent"] = None
+                        save_db(db_path, db)
+                        self._send_json({"error": "binary_tampered", "message": "Binary SHA-256 changed! Consent revoked."}, 409)
+                        return
                 prune_running()
                 if gid in running_procs:
                     self._send_json({"ok": True, "message": f"{entry['name']} is already running"})
@@ -1006,7 +1699,10 @@ def main() -> int:
     p_perms.add_argument("game_id")
     p_perms.add_argument("--trust", choices=["official", "drm-free", "untrusted"])
     p_perms.add_argument("--allow-net", choices=["on", "off"])
+    p_perms.add_argument("--runtime", default=None)
     p_perms.add_argument("--core", default=None)
+
+    sub.add_parser("runtimes", help="List installed compatibility runtimes")
 
     p_launch = sub.add_parser("launch", help="Launch a game through orion-run + orion-sandbox")
     p_launch.add_argument("game_id")
@@ -1065,11 +1761,21 @@ def main() -> int:
             entry["permissions"]["allow_net"] = (args.allow_net == "on")
         if entry["permissions"]["trust"] == "untrusted":
             entry["permissions"]["allow_net"] = False
+        if args.runtime is not None:
+            entry["permissions"]["runtime"] = args.runtime
         if args.core is not None:
             entry["permissions"]["retro_core"] = args.core
         save_db(db_path, db)
         p = entry["permissions"]
-        print(f"updated id={entry['id']} trust={p['trust']} net={'on' if p['allow_net'] else 'off'}")
+        print(f"updated id={entry['id']} trust={p['trust']} net={'on' if p['allow_net'] else 'off'} runtime={p.get('runtime') or 'default'}")
+        return 0
+
+    if args.cmd == "runtimes":
+        rt_dir = Path(os.environ.get("ORION_RUNTIMES_DIR", "/var/lib/orion/runtimes"))
+        if rt_dir.is_dir():
+            for d in sorted(rt_dir.iterdir()):
+                if d.is_dir():
+                    print(d.name)
         return 0
 
     if args.cmd == "launch":

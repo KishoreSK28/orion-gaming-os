@@ -5,7 +5,7 @@ CFLAGS ?= -O2 -Wall -Wextra -Werror
 LINUX_SRC ?= src/linux
 KERNEL_IMAGE ?= build/bzImage
 
-.PHONY: all tools initramfs rootfs desktop-rootfs uefi-image uefi-desktop-image sign kernel run run-rootfs run-uefi run-desktop-vm test test-rootfs test-tools test-hub test-uefi test-desktop hub session clean
+.PHONY: all tools initramfs rootfs desktop-rootfs uefi-image uefi-desktop-image sign kernel run run-rootfs run-uefi run-desktop-vm test test-rootfs test-tools test-hub test-uefi test-desktop test-phase8 test-phase9 hw-test hub session clean
 
 all: tools initramfs rootfs
 
@@ -67,6 +67,15 @@ test-hub: tools
 
 test-desktop: tools
 	@./tests/test_phase7_desktop.sh
+
+test-phase8: tools
+	@./tests/test_phase8_hardware.sh
+
+test-phase9: tools
+	@./tests/test_phase9_connectivity.sh
+
+hw-test: tools
+	@./tools/orion-hw-test.sh
 
 desktop-rootfs: tools
 	@./scripts/build-desktop-rootfs.sh
