@@ -62,6 +62,12 @@ rsdp_response: dq 0
     dq LIMINE_REQUEST_REVISION
 fw_response:   dq 0
 
+; HHDM (Higher Half Direct Map) request
+    dq LIMINE_COMMON_MAGIC_0, LIMINE_COMMON_MAGIC_1
+    dq 0x48dcf1cb8ad2b852, 0x63984e959a98244b
+    dq LIMINE_REQUEST_REVISION
+hhdm_response: dq 0
+
 ; --- Requests end marker ---
 __limine_requests_end:
     dq 0xadc0e0531bb10d03, 0x9572709f31764c62
@@ -73,6 +79,7 @@ global fb_response
 global mmap_response
 global rsdp_response
 global fw_response
+global hhdm_response
 extern kmain
 extern __stack_top
 

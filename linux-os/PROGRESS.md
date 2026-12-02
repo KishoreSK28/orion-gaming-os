@@ -16,9 +16,10 @@ Status labels follow ORION's classification:
 - **Phase 5 — Optional ORION Game Hub:** **Tested** ✅ (13/13 tests passing: unified library CLI + controller/keyboard local UI, explicit Steam/local scan, per-game permission toggles, untrusted warnings, end-to-end sandboxed launch)
 - **Phase 6 — Packaging, A/B Atomic Updates & UEFI Hardware Image:** **Tested** ✅ (14/14 tests passing: rootless GPT UEFI A/B disk image, Secure Boot DB keys & signed manifest, atomic slot switching/rollback, live real-UEFI OVMF boot)
 - **Phase 7 — macOS-Style Glass Desktop & Daily-Driver Userspace:** **Tested** ✅ (19/19 tests passing: macOS frosted-glass UI + 5-step OOBE, Wayfire & Hyprland GPU Kawase blur configs, autologin session, full Debian `mmdebstrap` desktop+runtimes builder)
-- **Phase 8 — Bare-Metal Hardware, Anti-Lag Engine, Shader Cache, Vulkan Overlay & Native Shell:** **In development** (8A & 8B + Anti-Lag dGPU PRIME/DXVK/cgroup cap **Tested** ✅ — 27/27 tests passing; 8C C/Vulkan HUD overlay & 8D native C/Wayland shell planned next)
+- **Phase 8 — Bare-Metal Hardware, Anti-Lag Engine, Shader Cache, Vulkan Overlay & Native Shell:** **Tested** ✅ (8A/8B Anti-Lag dGPU PRIME/DXVK/shader cache 27/27 + 21/21 passing; 8C `libVkLayer_orion.so` + `orion-controllerd` & 8D native C/Wayland+GLES2 `orion-shell` 8/8 passing)
 - **Phase 9 — Bare-Metal Network, Wi-Fi, Ethernet, Bluetooth, Audio & Multimedia:** **Tested** ✅ (22/22 tests passing: MT7921 Wi-Fi, Realtek r8169 Ethernet, Intel VMD/USB boot, BlueZ BT, PipeWire + HDA/SOF/HDMI audio, GStreamer/FFmpeg/MPV/VA-API, macOS Glass Control Center)
-- **From-Scratch Kernel (`../kernel/`):** Preserved untouched at tag `phase1-boot`
+- **Phase 10 — Daily-Driver OS (`greetd`, `swaylock`, Thunar, System Settings & Liquid Glass Top Bar):** **Tested** ✅ (`test_phase10_daily_driver.sh` 22/22 + `test_phase9b_liquid_glass_topbar.sh` 14/14 passing: `greetd`/`tuigreet` login + `swaylock` lock screen, Thunar + `gvfs` + `foot` + `mousepad` + `lxpolkit`, validated `useradd`/`chpasswd`/`hostnamectl`/`timedatectl` APIs, 7-tab macOS System Settings UI, Liquid Glass Global Top Bar + Dock launchers)
+- **From-Scratch x86_64 Kernel (`../kernel/`):** **Tested** ✅ (Phases 1–5B: Boot + PMM/4-Level Paging/Heap + GDT/TSS/IDT + PIC/100 Hz PIT + Keyboard + VFS/RAMFS + `int 0x80` Syscalls + Per-Process PML4 + Ring 3 `iretq` + Static ELF64 Loader `/bin/init` PID 1 + Interactive Ring 3 Shell + User `#PF` Containment + PCI/PCIe Enumeration + AHCI SATA DMA Read/Write; all QEMU OVMF suites passing)
 
 ---
 
@@ -93,11 +94,11 @@ Status labels follow ORION's classification:
 
 ---
 
-### Phase 8 — Bare-Metal Hardware, Shader Cache, Vulkan Overlay & Native Shell (`In development`)
+### Phase 8 — Bare-Metal Hardware, Shader Cache, Vulkan Overlay & Native Shell (`Tested` ✅)
 - [x] **8A — Bare-Metal Hardware, GPU Driver Pipeline & Anti-Lag Engine** (`config/99-orion-gaming.conf` with `vm.max_map_count=2147483642` & `split_lock_mitigate=0`, `config/60-orion-ntsync.rules`, `config/orion-game.slice` + `config/orion-background.slice` cgroup background CPU/task cap, `tools/orion-gamemode.sh`, auto NVIDIA/AMD dGPU PRIME offload + DXVK auto-install in `orion-run.c`, `tests/test_phase8_hardware.sh`) — *Tested* (`27/27` passing)
 - [x] **8B — Dynamic Per-Game Shader Cache & Runtime Version Switcher** (`tools/orion-run.c` isolates `MESA_SHADER_CACHE_DIR`, `DXVK_STATE_CACHE_PATH`, `VKD3D_SHADER_CACHE_PATH`, `__GL_SHADER_DISK_CACHE_PATH` per game + sets `PROTON_USE_NTSYNC=1`; `--runtime <name>` & `orion-hub runtimes` switch Wine/Proton-GE builds in `/var/lib/orion/runtimes/` without touching immutable root) — *Tested* (`21/21` passing)
-- [ ] **8C — Native C/Vulkan In-Game Overlay & Controller Daemon (`orion-overlay`)** (`libVkLayer_orion.so` Vulkan implicit layer for FPS/1% low/GPU/sandbox badge HUD + `evdev` gamepad chord daemon for live FSR/governor/network quick-menu) — *Planned*
-- [ ] **8D — Native C/Wayland Desktop Shell Upgrade** (replace Python/browser shell with low-RAM C + Wayland + custom GLSL Kawase blur & chromatic aberration shaders) — *Planned*
+- [x] **8C — Native C/Vulkan In-Game Overlay & Controller Daemon (`orion-overlay`)** (`overlay/libVkLayer_orion.c` -> `build/libVkLayer_orion.so` Khronos ABI v2 implicit layer with real-time FPS/1% low/sandbox badge telemetry, `overlay/VK_LAYER_ORION_overlay.json`, `overlay/orion-controllerd.c` `evdev` gamepad chord daemon; `tests/test_phase8cd_overlay_shell.sh`) — *Tested* (`5/5` passing)
+- [x] **8D — Native C/Wayland Desktop Shell Upgrade** (`desktop/orion-shell.c` -> `build/orion-shell` native C + `wayland-client` + `wayland-egl` + `EGL` + `GLESv2` + `desktop/shaders/kawase_glass.frag` Dual-Kawase blur & chromatic aberration shaders; `tests/test_phase8cd_overlay_shell.sh`) — *Tested* (`3/3` passing)
 
 ---
 
@@ -105,6 +106,16 @@ Status labels follow ORION's classification:
 - [x] **Bare-Metal Kernel Drivers (`config/orion-gaming.fragment`):** NVMe + Intel VMD (`CONFIG_VMD=y`), SATA SSD/HDD (`CONFIG_SATA_AHCI=y`), USB pen drives (`CONFIG_USB_STORAGE=y`, `CONFIG_USB_UAS=y`), SD/microSD cards (`CONFIG_MMC_SDHCI_PCI=y`, `CONFIG_MMC_REALTEK_*`), exFAT/NTFS3/Btrfs filesystems, MediaTek MT7921 Wi-Fi, Intel `iwlwifi`, Realtek `r8169` Ethernet, Bluetooth USB + HID gamepads, Intel HDA/SOF/NVIDIA HDMI Audio, and UVC Webcam — *Implemented*
 - [x] **Full Connectivity, Storage & Multimedia Userspace (`scripts/build-desktop-rootfs.sh`):** `udisks2` (USB/SD auto-mount), `exfatprogs`/`ntfs-3g`/`btrfs-progs`/`nvme-cli`, `NetworkManager`, `wpasupplicant`, `iw`, `rfkill`, `bluez`, `pipewire`/`wireplumber`/`alsa-utils`, `firmware-mediatek`/`firmware-realtek`/`firmware-iwlwifi`/`firmware-sof-signed`, `GStreamer` + `FFmpeg` + `MPV` + `mesa-va-drivers`, `wlr-randr`/`kanshi`, `LINUX_MODULES_DIR` support — *Tested*
 - [x] **ORION Glass Control Center, Native Waybar Top Bar & Hardware Diagnostics (`hub/orion-hub.py`, `tools/orion-hw-test.sh`, `desktop/waybar-config.json`, `desktop/waybar-style.css`):** Native Wayland macOS frosted-glass top bar (`waybar`), top-right Control Center popover with live Wi-Fi AP scanning & join, Bluetooth device scan & Connect/Disconnect, PipeWire volume slider, multi-monitor VRR + Extend/Mirror/External switcher (`wlr-randr`/`kanshi`), and 8-subsystem Hardware & Clipboard Diagnostics UI (`tests/test_phase9_connectivity.sh`, 32/32 passing) — *Tested*
+
+---
+
+### From-Scratch x86_64 Kernel (`../kernel/`) (`Tested` ✅)
+- [x] **Phase 1 — UEFI + Limine Boot & Serial/Framebuffer Console** (`../kernel/arch/x86_64/boot.asm`, `../tests/phase1_boot_test.sh`) — *Tested*
+- [x] **Phase 2 — Physical Memory Manager (PMM), 4-Level Paging (`CR0.WP`, `EFER.NXE`, `W^X`), & Virtual-Memory Kernel Heap** (`../kernel/mm/pmm.c`, `../kernel/arch/x86_64/paging.c`, `../kernel/mm/heap.c`, `../tests/phase2_mm_proc_test.sh` — 6/6 passing) — *Tested*
+- [x] **Phase 3 — Core OS Engine: 64-bit GDT/TSS (IST1 `#DF`), 256-entry IDT, 8259 PIC, 100 Hz PIT Timer IRQ0, PS/2 Keyboard IRQ1, VFS + RAMFS (traversal-protected), `int 0x80` Syscalls, & Round-Robin Process Scheduler** (`../kernel/arch/x86_64/gdt.c`, `idt.c`, `pic.c`, `context.asm`, `../kernel/drivers/pit.c`, `keyboard.c`, `../kernel/fs/vfs.c`, `../kernel/sys/syscall.c`, `../kernel/proc/proc.c`, `../tests/phase3_full_os_test.sh` — 12/12 passing, 0 compiler warnings, 0 SSE/FPU instructions) — *Tested*
+- [x] **Phase 4 — Per-Process PML4, Ring 3 Execution (`iretq`), Safe `copy_from_user`/`copy_to_user` Syscalls (`-EFAULT`, `SYS_READ`), Static ELF64 Loader (W^X, BSS zeroing, 16 KiB guarded user stack), & User `#PF` Containment** (`../kernel/proc/elf.c`, `../user/init.c`, `../user/fault_test.c`, `../tests/phase4_ring3_elf_test.sh` — 9/9 passing, 0 page leaks) — *Tested*
+- [x] **Phase 5A — PCI / PCIe Bus Enumeration, Capability Walker (`Cap ID 0x10`), & 32/64-bit BAR Decoder** (`../kernel/drivers/pci.c`, `../include/orion/drivers/pci.h`, `../tests/phase5_pci_test.sh` — 6/6 passing on QEMU Q35: Host Bridge, PCIe NIC `8086:10d3`, ICH9 ISA/AHCI `ABAR=0x80084000`/SMBus) — *Tested*
+- [x] **Phase 5B — AHCI SATA Block Storage DMA Driver & Interactive Ring 3 Shell** (`../kernel/drivers/ahci.c`, `../include/orion/drivers/ahci.h`, `../user/init.c`, `../tests/phase5b_ahci_shell_test.sh` — 5/5 passing in QEMU Q35: real 48-bit LBA DMA read/write on attached SATA disk + interactive Ring 3 shell `uname`/`help`/`exit`) — *Tested*
 
 ---
 

@@ -1,0 +1,15 @@
+# ORION Gaming OS — greetd Login & First-Boot Session Configuration
+# Supports real username/password authentication via tuigreet, while launching
+# the ORION Liquid-Glass Wayfire desktop cleanly.
+
+[terminal]
+vt = 1
+
+[default_session]
+command = "tuigreet --time --remember --remember-session --asterisks --greeting 'Welcome to ORION Gaming OS' --cmd '/usr/bin/orion-session --launch-compositor'"
+user = "_greetd"
+
+[initial_session]
+# First-boot OOBE session (removed automatically once primary user completes setup)
+command = "/usr/bin/orion-session --launch-compositor"
+user = "orion"

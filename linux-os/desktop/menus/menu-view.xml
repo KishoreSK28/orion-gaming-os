@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <object class="GtkMenu" id="menu">
+    <child>
+      <object class="GtkMenuItem" id="toggle-fullscreen">
+        <property name="label">Toggle Fullscreen</property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="expo-overview">
+        <property name="label">Expo Workspace Overview</property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkSeparatorMenuItem" id="sep1"/>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="change-wallpaper">
+        <property name="label">Wallpaper &amp; Appearance</property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="system-settings">
+        <property name="label">System Settings (Date, Location, Sound)</property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="hw-diagnostics">
+        <property name="label">Hardware Diagnostics</property>
+      </object>
+    </child>
+  </object>
+</interface>

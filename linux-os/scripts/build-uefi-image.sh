@@ -66,12 +66,12 @@ serial: yes
 /ORION Gaming OS (Slot A)
     protocol: linux
     kernel_path: boot():/boot/vmlinuz-a
-    cmdline: root=PARTLABEL=ORION_ROOT_A rootfstype=ext4 rw rootwait init=/sbin/init console=ttyS0 quiet${EXTRA_CMDLINE}
+    cmdline: root=PARTLABEL=ORION_ROOT_A rootfstype=ext4 rw rootwait init=/sbin/init console=tty0 console=ttyS0 tsc=reliable${EXTRA_CMDLINE}
 
 /ORION Gaming OS (Slot B)
     protocol: linux
     kernel_path: boot():/boot/vmlinuz-b
-    cmdline: root=PARTLABEL=ORION_ROOT_B rootfstype=ext4 rw rootwait init=/sbin/init console=ttyS0 quiet${EXTRA_CMDLINE}
+    cmdline: root=PARTLABEL=ORION_ROOT_B rootfstype=ext4 rw rootwait init=/sbin/init console=tty0 console=ttyS0 tsc=reliable${EXTRA_CMDLINE}
 EOF
 
 # 1. Build FAT32 ESP image (rootless via mkfs.vfat + mtools)

@@ -51,8 +51,11 @@ SHA256SUMS.*
 # --- Build Outputs & Directories ---
 *.o
 *.a
+*.so
+*.so.*
 *.bin
 *.elf
+include/orion/user_bins.h
 build/
 iso/
 linux-os/build/

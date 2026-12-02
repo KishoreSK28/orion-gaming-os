@@ -2,22 +2,108 @@
   "layer": "top",
   "position": "top",
   "height": 34,
-  "spacing": 8,
-  "modules-left": ["custom/orion"],
+  "spacing": 6,
+  "modules-left": [
+    "custom/orion-logo",
+    "wayfire/window",
+    "custom/menu-file",
+    "custom/menu-view",
+    "custom/menu-game",
+    "custom/menu-window"
+  ],
   "modules-center": ["clock"],
-  "modules-right": ["network", "bluetooth", "pulseaudio", "cpu", "custom/control-center"],
-  "custom/orion": {
-    "format": "ORION OS",
-    "tooltip": false
+  "modules-right": [
+    "network",
+    "bluetooth",
+    "pulseaudio",
+    "cpu",
+    "custom/control-center"
+  ],
+  "custom/orion-logo": {
+    "format": "✦ ORION",
+    "tooltip": false,
+    "menu": "on-click",
+    "menu-file": "/etc/orion/menus/menu-orion.xml",
+    "menu-actions": {
+      "about-orion": "chromium --app=http://127.0.0.1:7777#settings-about",
+      "system-settings": "chromium --app=http://127.0.0.1:7777#settings",
+      "lock-screen": "swaylock -f -c 0b1020",
+      "log-out": "loginctl terminate-user $USER",
+      "reboot": "systemctl reboot",
+      "shutdown": "systemctl poweroff"
+    }
+  },
+  "wayfire/window": {
+    "format": "<b>{app_id}</b>",
+    "max-length": 32,
+    "rewrite": {
+      "orion-hub": "<b>ORION Hub</b>",
+      "orion-shell": "<b>ORION</b>",
+      "gamescope": "<b>Game Session</b>",
+      "firefox.*": "<b>Firefox</b>",
+      "chromium.*": "<b>Browser</b>",
+      "thunar": "<b>Files</b>",
+      "foot": "<b>Terminal</b>",
+      "^$": "<b>Finder</b>"
+    }
+  },
+  "custom/menu-file": {
+    "format": "File",
+    "tooltip": false,
+    "menu": "on-click",
+    "menu-file": "/etc/orion/menus/menu-file.xml",
+    "menu-actions": {
+      "scan-games": "orion-hub --scan",
+      "open-files": "thunar",
+      "open-firefox": "firefox-esr",
+      "new-terminal": "foot",
+      "close-window": "wayfire-msg close"
+    }
+  },
+  "custom/menu-view": {
+    "format": "View",
+    "tooltip": false,
+    "menu": "on-click",
+    "menu-file": "/etc/orion/menus/menu-view.xml",
+    "menu-actions": {
+      "toggle-fullscreen": "wayfire-msg fullscreen",
+      "expo-overview": "wayfire-msg expo",
+      "change-wallpaper": "swaybg -c 0f172a -m fill",
+      "system-settings": "chromium --app=http://127.0.0.1:7777#settings",
+      "hw-diagnostics": "orion-hw-test.sh"
+    }
+  },
+  "custom/menu-game": {
+    "format": "Game",
+    "tooltip": false,
+    "menu": "on-click",
+    "menu-file": "/etc/orion/menus/menu-game.xml",
+    "menu-actions": {
+      "toggle-hud": "pkill -USR1 orion-controllerd || true",
+      "perf-governor": "orion-gamemode.sh on",
+      "wipe-quarantine": "orion-hub --wipe-quarantine"
+    }
+  },
+  "custom/menu-window": {
+    "format": "Window",
+    "tooltip": false,
+    "menu": "on-click",
+    "menu-file": "/etc/orion/menus/menu-window.xml",
+    "menu-actions": {
+      "minimize": "wayfire-msg minimize",
+      "tile-left": "wayfire-msg tile-left",
+      "tile-right": "wayfire-msg tile-right"
+    }
   },
   "clock": {
-    "format": "{:%a %b %d  %I:%M %p}"
+    "format": "{:%a %b %d  %I:%M %p  %Z}",
+    "tooltip-format": "<big>{:%Y %B}</big>\n<tt>{calendar}</tt>\nLocation/TZ: {:%Z (%z)}"
   },
   "network": {
     "format-wifi": "Wi-Fi {essid} ({signalStrength}%)",
     "format-ethernet": "Ethernet",
     "format-disconnected": "Offline",
-    "on-click": "chromium --app=http://127.0.0.1:7777"
+    "on-click": "chromium --app=http://127.0.0.1:7777#network"
   },
   "bluetooth": {
     "format": "BT {status}",
@@ -25,9 +111,10 @@
     "on-click": "bluetoothctl power on"
   },
   "pulseaudio": {
-    "format": "Vol {volume}%",
-    "format-muted": "Muted",
-    "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
+    "format": "Sound {volume}%",
+    "format-muted": "Sound Muted",
+    "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+    "on-click-right": "pavucontrol"
   },
   "cpu": {
     "format": "CPU {usage}%"
@@ -35,6 +122,6 @@
   "custom/control-center": {
     "format": "Control Center",
     "tooltip": false,
-    "on-click": "chromium --app=http://127.0.0.1:7777"
+    "on-click": "chromium --app=http://127.0.0.1:7777#control-center"
   }
 }

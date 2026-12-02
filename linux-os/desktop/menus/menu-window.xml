@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <object class="GtkMenu" id="menu">
+    <child>
+      <object class="GtkMenuItem" id="minimize">
+        <property name="label">Minimize / Hide</property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="tile-left">
+        <property name="label">Tile Left</property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="tile-right">
+        <property name="label">Tile Right</property>
+      </object>
+    </child>
+  </object>
+</interface>
