@@ -30,7 +30,7 @@ if [ ! -f "$KERNEL_IMAGE" ]; then
     exit 1
 fi
 
-APPEND="console=ttyS0 quiet"
+APPEND="console=ttyS0 tsc=reliable quiet"
 QEMU_DISPLAY=(-nographic)
 STORAGE_ARGS=()
 
@@ -58,6 +58,51 @@ if [ -w /dev/kvm ]; then
     KVM_ARGS=(-enable-kvm -cpu host)
 else
     KVM_ARGS=(-cpu max)
+fi
+
+if [ "$BOOT_MODE" = "desktop-vm" ]; then
+    UEFI_IMG="${UEFI_IMG:-$BUILD_DIR/orion-desktop-uefi.img}"
+    OVMF="${OVMF_PATH:-/usr/share/ovmf/OVMF.fd}"
+    if [ ! -f "$UEFI_IMG" ]; then
+        echo "ERROR: Desktop UEFI image not found at $UEFI_IMG"
+        echo "Build it first with: make -C linux-os uefi-desktop-image"
+        exit 1
+    fi
+
+    # Prefer virtio-vga-gl + GTK GL for real VirGL 3D acceleration; fall back to -vga virtio
+    GPU_ARGS=(-vga virtio -display sdl)
+    if qemu-system-x86_64 -display help 2>/dev/null | grep -qw "gtk" && \
+       [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+        GPU_ARGS=(-device virtio-vga-gl -display gtk,gl=on)
+    elif qemu-system-x86_64 -display help 2>/dev/null | grep -qw "sdl" && \
+         [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+        GPU_ARGS=(-device virtio-vga-gl -display sdl,gl=on)
+    fi
+
+    echo "=== Booting ORION Desktop VM (UEFI + VirGL/Wayfire) ==="
+    echo "Image:   $UEFI_IMG"
+    echo "Display: ${GPU_ARGS[*]}"
+    exec qemu-system-x86_64 \
+        -machine q35 \
+        "${KVM_ARGS[@]}" \
+        -m 4G \
+        -smp 4 \
+        -bios "$OVMF" \
+        -drive "file=$UEFI_IMG,format=raw,if=virtio" \
+        "${GPU_ARGS[@]}" \
+        -device qemu-xhci \
+        -device usb-tablet \
+        -device usb-kbd \
+        -device virtio-keyboard-pci \
+        -device virtio-mouse-pci \
+        -netdev user,id=net0 \
+        -device virtio-net-pci,netdev=net0 \
+        -audiodev pa,id=snd0 \
+        -device ich9-intel-hda \
+        -device hda-duplex,audiodev=snd0 \
+        -serial stdio \
+        -no-reboot \
+        "$@"
 fi
 
 echo "=== Booting ORION Linux Gaming OS in QEMU ($BOOT_MODE) ==="

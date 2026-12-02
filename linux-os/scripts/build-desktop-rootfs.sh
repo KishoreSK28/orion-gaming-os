@@ -40,7 +40,10 @@ CORE_PKGS=(
     firmware-linux-free firmware-amd-graphics firmware-misc-nonfree
     firmware-realtek firmware-iwlwifi firmware-mediatek firmware-sof-signed
     mesa-vulkan-drivers mesa-va-drivers vulkan-tools
-    wayfire waybar wlr-randr kanshi wl-clipboard chromium python3
+    wayfire waybar wlr-randr kanshi wl-clipboard swaybg foot
+    firefox-esr chromium thunar thunar-archive-plugin xarchiver
+    gvfs gvfs-backends mousepad pavucontrol grim slurp
+    polkitd lxpolkit greetd tuigreet swaylock sudo tzdata python3
     ca-certificates curl
 )
 
@@ -106,17 +109,22 @@ mkdir -p "$ROOTFS"
 tar --exclude='./dev/*' -xf "$ROOTFS_TAR" -C "$ROOTFS"
 mkdir -p "$ROOTFS/dev"
 
-mkdir -p "$ROOTFS"/{usr/bin,etc/orion,etc/sysctl.d,etc/udev/rules.d,etc/systemd/system,etc/systemd/system/graphical.target.wants,var/lib/orion/runtimes,games,saves}
+mkdir -p "$ROOTFS"/{usr/bin,etc/orion,etc/sysctl.d,etc/udev/rules.d,etc/systemd/system,etc/systemd/system/graphical.target.wants,var/lib/orion/runtimes,var/log/orion,games,saves}
+chmod 1777 "$ROOTFS/var/log/orion"
 cp "$BUILD_DIR/orion-sandbox" "$ROOTFS/usr/bin/orion-sandbox"
 cp "$BUILD_DIR/orion-run"     "$ROOTFS/usr/bin/orion-run"
 cp "$OS_DIR/hub/orion-hub.py" "$ROOTFS/usr/bin/orion-hub"
 cp "$OS_DIR/desktop/orion-session.sh" "$ROOTFS/usr/bin/orion-session"
 chmod 755 "$ROOTFS/usr/bin/"{orion-sandbox,orion-run,orion-hub,orion-session}
 
-cp "$OS_DIR/desktop/wayfire.ini"   "$ROOTFS/etc/orion/wayfire.ini"
+cp "$OS_DIR/desktop/wayfire.ini"    "$ROOTFS/etc/orion/wayfire.ini"
+cp "$OS_DIR/desktop/wayfire-vm.ini" "$ROOTFS/etc/orion/wayfire-vm.ini"
 cp "$OS_DIR/desktop/hyprland.conf" "$ROOTFS/etc/orion/hyprland.conf"
 cp "$OS_DIR/desktop/waybar-config.json" "$ROOTFS/etc/orion/waybar-config.json"
 cp "$OS_DIR/desktop/waybar-style.css"   "$ROOTFS/etc/orion/waybar-style.css"
+mkdir -p "$ROOTFS/etc/orion/menus" "$ROOTFS/etc/greetd"
+cp "$OS_DIR/desktop/menus/"*.xml        "$ROOTFS/etc/orion/menus/"
+cp "$OS_DIR/desktop/greetd-config.toml" "$ROOTFS/etc/greetd/config.toml"
 cp "$OS_DIR/config/99-orion-gaming.conf" "$ROOTFS/etc/sysctl.d/99-orion-gaming.conf"
 cp "$OS_DIR/config/60-orion-controllers.rules" "$ROOTFS/etc/udev/rules.d/"
 cp "$OS_DIR/config/60-orion-ntsync.rules" "$ROOTFS/etc/udev/rules.d/"
@@ -143,6 +151,11 @@ if [ -n "${LINUX_MODULES_DIR:-}" ] && [ -d "$LINUX_MODULES_DIR" ]; then
     cp -a "$LINUX_MODULES_DIR"/* "$ROOTFS/lib/modules/"
 fi
 
+# Disable serial login prompt so OS boots straight into the GUI First-Boot Setup (OOBE)
+ln -sf /dev/null "$ROOTFS/etc/systemd/system/serial-getty@ttyS0.service"
+# Mask seatd so libseat uses systemd-logind cleanly (prevents /run/seatd.sock EACCES)
+ln -sf /dev/null "$ROOTFS/etc/systemd/system/seatd.service"
+
 # Configure automatic passwordless login on tty1 as user 'orion' (sets up logind seat + DRM)
 mkdir -p "$ROOTFS/etc/systemd/system/getty@tty1.service.d"
 cat > "$ROOTFS/etc/systemd/system/getty@tty1.service.d/autologin.conf" <<'EOF'
@@ -163,16 +176,15 @@ if [ -f "$ROOTFS/etc/shadow" ]; then
     fi
 fi
 
-# Auto-launch Wayfire macOS-glass desktop on tty1 login
+# Auto-launch Wayfire Liquid-Glass desktop + ORION First-Boot UI Setup (OOBE) on tty1
 mkdir -p "$ROOTFS/home/orion"
 cat > "$ROOTFS/home/orion/.bash_profile" <<'EOF'
 if [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(tty)" = "/dev/tty1" ]; then
-    export XDG_SESSION_TYPE=wayland
-    export WLR_NO_HARDWARE_CURSORS=1
-    exec /usr/bin/wayfire -c /etc/orion/wayfire.ini
+    exec /usr/bin/orion-session --launch-compositor
 fi
 EOF
 chmod 644 "$ROOTFS/home/orion/.bash_profile"
+chmod 755 "$ROOTFS/home/orion"
 
 echo "=== Packing persistent ext4 image ($OUT_IMG) ==="
 MKFS_EXT4="$(command -v mkfs.ext4 || echo /usr/sbin/mkfs.ext4)"

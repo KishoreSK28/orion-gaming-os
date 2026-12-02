@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <object class="GtkMenu" id="menu">
+    <child>
+      <object class="GtkMenuItem" id="about-orion">
+        <property name="label">About ORION OS</property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="system-settings">
+        <property name="label">System Settings...</property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkSeparatorMenuItem" id="sep1"/>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="lock-screen">
+        <property name="label">Lock Screen</property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="log-out">
+        <property name="label">Log Out</property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkSeparatorMenuItem" id="sep2"/>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="reboot">
+        <property name="label">Restart...</property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="shutdown">
+        <property name="label">Shut Down...</property>
+      </object>
+    </child>
+  </object>
+</interface>

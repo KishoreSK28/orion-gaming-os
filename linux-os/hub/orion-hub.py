@@ -533,6 +533,7 @@ HUB_HTML = r"""<!doctype html>
 <title>ORION OS — Glass Desktop Shell</title>
 <style>
   :root {
+    color-scheme: dark;
     --glass-bg: rgba(24, 30, 44, 0.46);
     --glass-hi: rgba(38, 48, 72, 0.62);
     --glass-border: rgba(255, 255, 255, 0.18);
@@ -749,8 +750,13 @@ HUB_HTML = r"""<!doctype html>
   .oobe-field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; }
   .oobe-field input, .oobe-field select {
     width: 100%; padding: 10px 12px; border-radius: 10px;
-    background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(255, 255, 255, 0.22);
     color: var(--text); font-size: 14px; outline: none;
+    color-scheme: dark;
+  }
+  select option, select optgroup {
+    background-color: #0f172a;
+    color: #f8fafc;
   }
   .oobe-table { width: 100%; border-collapse: collapse; font-size: 12px; margin: 10px 0 14px; }
   .oobe-table th, .oobe-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,0.08); }
@@ -834,15 +840,39 @@ HUB_HTML = r"""<!doctype html>
 
 <div class="dock-wrap">
   <div class="dock">
-    <div class="dock-item active" data-filter="all" onclick="setFilter('all','All Games',this)">All</div>
+    <div class="dock-item" onclick="launchDesktopApp('finder')">Finder</div>
+    <div class="dock-item active" data-filter="all" onclick="setFilter('all','All Games',this)">ORION Hub</div>
+    <div class="dock-item" onclick="launchDesktopApp('terminal')">Terminal</div>
+    <div class="dock-item" onclick="launchDesktopApp('browser')">Browser</div>
     <div class="dock-item" data-filter="native" onclick="setFilter('native','Native Linux',this)">Linux</div>
     <div class="dock-item" data-filter="windows" onclick="setFilter('windows','Windows (.exe)',this)">Windows</div>
     <div class="dock-item" data-filter="android" onclick="setFilter('android','Android (.apk)',this)">Android</div>
     <div class="dock-item" data-filter="ps" onclick="setFilter('ps','PS3 / PS4 (.pkg)',this)">PS3/PS4</div>
     <div class="dock-item" data-filter="retro" onclick="setFilter('retro','Retro & Homebrew',this)">Retro</div>
     <div class="dock-item" data-filter="steam" onclick="setFilter('steam','Steam Library',this)">Steam</div>
+    <div class="dock-item" onclick="openSettings('about')">Settings</div>
     <div class="dock-item" onclick="openHwModal()">Hardware</div>
     <div class="dock-item" onclick="openSetup(1)">Setup</div>
+  </div>
+</div>
+
+<!-- macOS-style System Settings App (7 Tabs) -->
+<div id="settings-modal" class="oobe-backdrop" style="display:none">
+  <div class="oobe-window" style="width:760px;max-width:94vw;display:flex;gap:18px;min-height:460px">
+    <div style="width:190px;border-right:1px solid rgba(255,255,255,0.12);padding-right:12px;display:flex;flex-direction:column;gap:6px">
+      <div style="font-weight:700;font-size:14px;padding:4px 8px 10px">System Settings</div>
+      <button class="btn" onclick="switchSettingsTab('network')">Wi-Fi &amp; Network</button>
+      <button class="btn" onclick="switchSettingsTab('bluetooth')">Bluetooth</button>
+      <button class="btn" onclick="switchSettingsTab('displays')">Displays</button>
+      <button class="btn" onclick="switchSettingsTab('sound')">Sound</button>
+      <button class="btn" onclick="switchSettingsTab('users')">Users &amp; Password</button>
+      <button class="btn" onclick="switchSettingsTab('gaming')">Gaming &amp; Perf</button>
+      <button class="btn" onclick="switchSettingsTab('about')">About ORION</button>
+      <div style="flex:1"></div>
+      <button class="btn" onclick="launchDesktopApp('lock')">Lock Screen</button>
+      <button class="btn" onclick="document.getElementById('settings-modal').style.display='none'">Close</button>
+    </div>
+    <div id="settings-body" style="flex:1;overflow:auto;padding-right:4px"></div>
   </div>
 </div>
 
@@ -1296,6 +1326,85 @@ async function launch(id) {
   toast(out.message || 'Launched');
 }
 
+async function launchDesktopApp(appId) {
+  const res = await apiPost('/api/apps/launch', {app: appId});
+  const out = await res.json();
+  if (!out.ok) toast(out.error || 'Failed to launch ' + appId);
+}
+
+async function openSettings(tab) {
+  document.getElementById('settings-modal').style.display = 'flex';
+  await switchSettingsTab(tab || 'about');
+}
+
+async function switchSettingsTab(tab) {
+  const body = document.getElementById('settings-body');
+  if (tab === 'about') {
+    const info = await fetch('/api/settings/about').then(r => r.json());
+    body.innerHTML = `<h3 style="margin-top:0">About ORION Gaming OS</h3>
+      <div class="oobe-check"><span>Kernel</span><b>${esc(info.kernel)}</b></div>
+      <div class="oobe-check"><span>CPU</span><b>${esc(info.cpu)}</b></div>
+      <div class="oobe-check"><span>RAM</span><b>${esc(info.ram_gb)} GB</b></div>
+      <div class="oobe-check"><span>GPU</span><b>${esc(info.gpu)}</b></div>
+      <div class="oobe-check"><span>A/B Slot</span><b>${esc(info.ab_slot)}</b></div>
+      <div class="oobe-check"><span>Storage</span><b>${esc(info.storage)}</b></div>`;
+  } else if (tab === 'users') {
+    const u = await fetch('/api/settings/users').then(r => r.json());
+    const list = (u.users || []).map(x => `<div class="oobe-check"><span>${esc(x.username)} (UID ${x.uid})</span><span>${esc(x.shell)}</span></div>`).join('');
+    body.innerHTML = `<h3 style="margin-top:0">Users &amp; Password</h3>${list}
+      <div class="oobe-field"><label>New Username (lowercase, a-z 0-9 _ -)</label><input id="u-new-name" placeholder="player1"></div>
+      <div class="oobe-field"><label>Password (min 6 chars)</label><input id="u-new-pass" type="password"></div>
+      <button class="btn primary" onclick="createSystemUser()">Create Admin User</button>
+      <hr style="border-color:rgba(255,255,255,0.1);margin:14px 0">
+      <div class="oobe-field"><label>Hostname</label><input id="u-host" value="${esc(u.hostname || 'orion')}"></div>
+      <div class="oobe-field"><label>Timezone / Location</label><input id="u-tz" value="${esc(u.timezone || 'UTC')}"></div>
+      <button class="btn" onclick="applySystemHostTz()">Save Hostname &amp; Timezone</button>`;
+  } else if (tab === 'displays') {
+    const d = await fetch('/api/displays').then(r => r.json());
+    body.innerHTML = `<h3 style="margin-top:0">Displays</h3>
+      <div class="oobe-check"><span>Active Monitors</span><b>${(d.outputs||[]).length}</b></div>
+      <div class="oobe-check"><span>Refresh &amp; VRR</span><b>60 / 120 / 144 Hz Adaptive VRR</b></div>
+      <button class="btn" onclick="applyDisplayLayout('extend')">Extend</button>
+      <button class="btn" onclick="applyDisplayLayout('mirror')">Mirror</button>`;
+  } else if (tab === 'sound') {
+    body.innerHTML = `<h3 style="margin-top:0">Sound (PipeWire)</h3>
+      <div class="oobe-check"><span>Master Output</span><button class="btn" onclick="launchDesktopApp('sound')">Open PipeWire Mixer</button></div>`;
+  } else if (tab === 'gaming') {
+    body.innerHTML = `<h3 style="margin-top:0">Gaming &amp; Performance</h3>
+      <div class="oobe-check"><span>Anti-Lag Governor</span><b>Performance / cgroup cap</b></div>
+      <div class="oobe-check"><span>GPU Offload</span><b>Auto dGPU PRIME + DXVK</b></div>
+      <div class="oobe-check"><span>Shader Cache</span><b>Per-game isolated</b></div>`;
+  } else if (tab === 'network') {
+    const c = await fetch('/api/connectivity').then(r => r.json());
+    body.innerHTML = `<h3 style="margin-top:0">Wi-Fi &amp; Network</h3>
+      <div class="oobe-check"><span>Interfaces</span><b>${esc(JSON.stringify(c.interfaces || []))}</b></div>`;
+  } else if (tab === 'bluetooth') {
+    const c = await fetch('/api/connectivity').then(r => r.json());
+    body.innerHTML = `<h3 style="margin-top:0">Bluetooth</h3>
+      <div class="oobe-check"><span>Status</span><b>${esc(JSON.stringify(c.bluetooth || {}))}</b></div>`;
+  }
+}
+
+async function createSystemUser() {
+  const username = document.getElementById('u-new-name').value;
+  const password = document.getElementById('u-new-pass').value;
+  const res = await apiPost('/api/settings/users/create', {username, password});
+  const out = await res.json();
+  toast(out.ok ? ('User created: ' + username) : ('Error: ' + (out.error || 'failed')));
+}
+
+async function applySystemHostTz() {
+  const hostname = document.getElementById('u-host').value;
+  const timezone = document.getElementById('u-tz').value;
+  const res = await apiPost('/api/settings/system', {hostname, timezone});
+  const out = await res.json();
+  toast(out.ok ? 'Hostname & timezone updated' : ('Error: ' + (out.error || 'failed')));
+}
+
+if (location.hash === '#settings' || location.hash === '#settings-about') {
+  setTimeout(() => openSettings('about'), 200);
+}
+
 document.addEventListener('keydown', (e) => {
   if (document.getElementById('confirm-modal').classList.contains('open')) {
     if (e.key === 'Escape') closeConfirm();
@@ -1426,6 +1535,148 @@ initSetup();
 """
 
 
+USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+HOSTNAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$")
+TIMEZONE_RE = re.compile(r"^[A-Za-z0-9_/+.-]{1,64}$")
+
+DESKTOP_APPS: dict[str, list[str]] = {
+    "finder":   ["thunar", os.path.expanduser("~")],
+    "terminal": ["foot"],
+    "browser":  ["firefox-esr"] if shutil.which("firefox-esr") else ["chromium"],
+    "editor":   ["mousepad"],
+    "sound":    ["pavucontrol"],
+    "lock":     ["swaylock", "-f", "-c", "0b1020"],
+}
+
+
+def validate_username(name: str) -> bool:
+    return bool(name and name != "root" and USERNAME_RE.match(name))
+
+
+def validate_password(pw: str) -> bool:
+    return isinstance(pw, str) and 6 <= len(pw) <= 128 and "\n" not in pw and "\r" not in pw
+
+
+def validate_hostname(host: str) -> bool:
+    return bool(host and HOSTNAME_RE.match(host))
+
+
+def validate_timezone(tz: str) -> bool:
+    return bool(tz and ".." not in tz and TIMEZONE_RE.match(tz))
+
+
+def list_system_users() -> dict:
+    users = []
+    try:
+        for line in Path("/etc/passwd").read_text(encoding="utf-8", errors="ignore").splitlines():
+            parts = line.split(":")
+            if len(parts) >= 7:
+                uid = int(parts[2])
+                if 1000 <= uid < 65534:
+                    users.append({"username": parts[0], "uid": uid, "home": parts[5], "shell": parts[6]})
+    except OSError:
+        pass
+    tz = "UTC"
+    if Path("/etc/timezone").exists():
+        tz = Path("/etc/timezone").read_text(encoding="utf-8", errors="ignore").strip() or "UTC"
+    return {"users": users, "hostname": platform.node(), "timezone": tz}
+
+
+def get_about_info() -> dict:
+    sys_info = detect_system_info()
+    ram_gb = "Unknown"
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemTotal:"):
+                kb = int(line.split()[1])
+                ram_gb = f"{kb / (1024 * 1024):.1f}"
+                break
+    except OSError:
+        pass
+    storage = "Unknown"
+    try:
+        st = shutil.disk_usage("/")
+        storage = f"{st.used // (1024**3)} GB / {st.total // (1024**3)} GB"
+    except OSError:
+        pass
+    return {
+        "os": "ORION Gaming OS",
+        "kernel": platform.release(),
+        "cpu": platform.processor() or platform.machine(),
+        "ram_gb": ram_gb,
+        "gpu": sys_info.get("gpu", "DRM/Vulkan"),
+        "ab_slot": os.environ.get("ORION_ACTIVE_SLOT", "Slot A"),
+        "storage": storage,
+    }
+
+
+def admin_create_user(username: str, password: str) -> tuple[bool, str]:
+    if not validate_username(username):
+        return False, "invalid username (must match ^[a-z_][a-z0-9_-]{0,31}$ and not be root)"
+    if not validate_password(password):
+        return False, "invalid password (6-128 characters, no newlines)"
+    if os.environ.get("ORION_MOCK_ADMIN") == "1":
+        return True, f"mock: useradd -m -G sudo,video,audio,input,render,netdev -s /bin/bash {username} && chpasswd"
+    try:
+        subprocess.run(
+            ["useradd", "-m", "-G", "sudo,video,audio,input,render,netdev", "-s", "/bin/bash", username],
+            check=True, capture_output=True, text=True,
+        )
+        subprocess.run(
+            ["chpasswd"], input=f"{username}:{password}\n",
+            check=True, capture_output=True, text=True,
+        )
+        return True, f"created user {username}"
+    except Exception as exc:
+        return False, str(exc)
+
+
+def admin_change_password(username: str, password: str) -> tuple[bool, str]:
+    if not validate_username(username):
+        return False, "invalid username"
+    if not validate_password(password):
+        return False, "invalid password"
+    if os.environ.get("ORION_MOCK_ADMIN") == "1":
+        return True, f"mock: chpasswd for {username}"
+    try:
+        subprocess.run(
+            ["chpasswd"], input=f"{username}:{password}\n",
+            check=True, capture_output=True, text=True,
+        )
+        return True, f"password updated for {username}"
+    except Exception as exc:
+        return False, str(exc)
+
+
+def admin_set_host_tz(hostname: str | None, timezone: str | None) -> tuple[bool, str]:
+    if hostname and not validate_hostname(hostname):
+        return False, "invalid hostname"
+    if timezone and not validate_timezone(timezone):
+        return False, "invalid timezone"
+    if os.environ.get("ORION_MOCK_ADMIN") == "1":
+        return True, f"mock: hostnamectl={hostname} timedatectl={timezone}"
+    try:
+        if hostname:
+            subprocess.run(["hostnamectl", "set-hostname", hostname], check=True, capture_output=True)
+        if timezone:
+            subprocess.run(["timedatectl", "set-timezone", timezone], check=True, capture_output=True)
+        return True, "updated"
+    except Exception as exc:
+        return False, str(exc)
+
+
+def launch_desktop_app(app_id: str) -> tuple[bool, str]:
+    cmd = DESKTOP_APPS.get(app_id)
+    if not cmd:
+        return False, f"unknown desktop app: {app_id}"
+    if os.environ.get("ORION_MOCK_ADMIN") == "1":
+        return True, f"mock: launched {' '.join(cmd)}"
+    if not shutil.which(cmd[0]):
+        return False, f"{cmd[0]} not installed"
+    subprocess.Popen(cmd, start_new_session=True)
+    return True, f"launched {cmd[0]}"
+
+
 def serve_ui(db_path: Path, host: str, port: int) -> None:
     running_procs: dict[str, subprocess.Popen] = {}
     csrf_token = secrets.token_hex(32)
@@ -1478,6 +1729,10 @@ def serve_ui(db_path: Path, host: str, port: int) -> None:
                 self._send_json(get_displays_status())
             elif path == "/api/hw-test":
                 self._send_json(run_hw_audit())
+            elif path == "/api/settings/about":
+                self._send_json(get_about_info())
+            elif path == "/api/settings/users":
+                self._send_json(list_system_users())
             else:
                 self._send_json({"error": "not found"}, 404)
 
@@ -1551,6 +1806,26 @@ def serve_ui(db_path: Path, host: str, port: int) -> None:
                     elif shutil.which("pactl"):
                         subprocess.run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{lvl}%"], capture_output=True)
                 self._send_json({"ok": True})
+                return
+
+            if path == "/api/settings/users/create":
+                ok_u, msg_u = admin_create_user(str(body.get("username", "")), str(body.get("password", "")))
+                self._send_json({"ok": ok_u, "detail": msg_u} if ok_u else {"ok": False, "error": msg_u}, 200 if ok_u else 400)
+                return
+
+            if path == "/api/settings/users/password":
+                ok_p, msg_p = admin_change_password(str(body.get("username", "")), str(body.get("password", "")))
+                self._send_json({"ok": ok_p, "detail": msg_p} if ok_p else {"ok": False, "error": msg_p}, 200 if ok_p else 400)
+                return
+
+            if path == "/api/settings/system":
+                ok_s, msg_s = admin_set_host_tz(body.get("hostname"), body.get("timezone"))
+                self._send_json({"ok": ok_s, "detail": msg_s} if ok_s else {"ok": False, "error": msg_s}, 200 if ok_s else 400)
+                return
+
+            if path == "/api/apps/launch":
+                ok_a, msg_a = launch_desktop_app(str(body.get("app", "")))
+                self._send_json({"ok": ok_a, "detail": msg_a} if ok_a else {"ok": False, "error": msg_a}, 200 if ok_a else 400)
                 return
 
             if path == "/api/displays/apply":

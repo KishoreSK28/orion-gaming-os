@@ -63,6 +63,15 @@
     LIMINE_REQUEST_ID(0x13d86c035a1cd3e1ULL, 0x2b0caa89d8f3026aULL)
 #define LIMINE_ENTRY_POINT_REVISION 0
 
+#define LIMINE_HHDM_REQUEST_ID \
+    LIMINE_REQUEST_ID(0x48dcf1cb8ad2b852ULL, 0x63984e959a98244bULL)
+#define LIMINE_HHDM_REVISION 0
+
+struct limine_hhdm_response {
+    uint64_t revision;
+    uint64_t offset;
+};
+
 /* ------------------------------------------------------------------ */
 /* Generic request structure                                          */
 /* ------------------------------------------------------------------ */

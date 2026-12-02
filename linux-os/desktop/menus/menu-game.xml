@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <object class="GtkMenu" id="menu">
+    <child>
+      <object class="GtkMenuItem" id="toggle-hud">
+        <property name="label">Toggle Vulkan FPS HUD</property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="perf-governor">
+        <property name="label">Performance Governor (Anti-Lag)</property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkSeparatorMenuItem" id="sep1"/>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="wipe-quarantine">
+        <property name="label">Wipe Quarantine Workspace</property>
+      </object>
+    </child>
+  </object>
+</interface>

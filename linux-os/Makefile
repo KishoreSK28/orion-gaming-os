@@ -36,10 +36,10 @@ sign: rootfs
 	@./scripts/sign-secureboot.sh
 
 run-uefi: uefi-image
-	@qemu-system-x86_64 -machine q35 -enable-kvm -cpu host -m 4G -smp 4 -bios /usr/share/ovmf/OVMF.fd -drive file=build/orion-uefi.img,format=raw,if=virtio -device virtio-vga-gl -display sdl,gl=on -device qemu-xhci -device usb-tablet -serial stdio -no-reboot
+	@qemu-system-x86_64 -machine q35 -enable-kvm -cpu host -m 4G -smp 4 -bios /usr/share/ovmf/OVMF.fd -drive file=build/orion-uefi.img,format=raw,if=virtio -device virtio-vga -display sdl -device qemu-xhci -device usb-tablet -serial stdio -no-reboot
 
 run-desktop-vm: uefi-desktop-image
-	@qemu-system-x86_64 -machine q35 -enable-kvm -cpu host -m 4G -smp 4 -bios /usr/share/ovmf/OVMF.fd -drive file=build/orion-desktop-uefi.img,format=raw,if=virtio -device virtio-vga-gl -display sdl,gl=on -device qemu-xhci -device usb-tablet -audiodev pa,id=snd0 -device ich9-intel-hda -device hda-duplex,audiodev=snd0 -serial stdio -no-reboot
+	@BOOT_MODE=desktop-vm ./scripts/run-qemu.sh
 
 test-uefi: rootfs
 	@./tests/test_phase6_uefi_ab.sh

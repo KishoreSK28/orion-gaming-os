@@ -99,7 +99,7 @@ int memmap_validate(const struct limine_memmap_response *resp,
     }
 
     #define ORION_MAX_MEMMAP_ENTRIES 128
-    struct memmap_entry_result static_results[ORION_MAX_MEMMAP_ENTRIES];
+    static struct memmap_entry_result static_results[ORION_MAX_MEMMAP_ENTRIES];
 
     uint64_t count = entry_count;
     if (count > ORION_MAX_MEMMAP_ENTRIES) {
